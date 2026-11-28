@@ -1,0 +1,50 @@
+{
+  "name": "sidelineos-org-admin",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Offizielles SidelineOS System-Plugin (SDK v2.0) für Vereins-, Team-, Mitglieder-, Gruppen- und Einladungsverwaltung.",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/moritztw/SidelineOS-org-admin.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port=3000 --host=0.0.0.0",
+    "build": "vite build && node scripts/build-plugin.mjs",
+    "build:plugin": "node scripts/build-plugin.mjs --clean",
+    "pack:plugin": "npm run build:plugin && node scripts/pack.mjs",
+    "preview": "vite preview",
+    "clean": "rm -rf dist build-release .bundle",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/orgAdmin.test.ts"
+  },
+  "peerDependencies": {
+    "@sidelineos/plugin-sdk": "^2.0.0",
+    "lucide-react": ">=0.546.0",
+    "react": ">=19.0.0"
+  },
+  "dependencies": {
+    "@google/genai": "^2.4.0",
+    "@tailwindcss/vite": "^4.3.3",
+    "@vitejs/plugin-react": "^6.1.1",
+    "lucide-react": "^0.546.0",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1",
+    "vite": "^8.3.0",
+    "express": "^4.21.2",
+    "dotenv": "^17.2.3",
+    "motion": "^12.23.24"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "autoprefixer": "^10.4.21",
+    "esbuild": "^0.25.0",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2",
+    "@types/express": "^4.17.21"
+  }
+}

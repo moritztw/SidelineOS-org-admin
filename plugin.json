@@ -1,0 +1,64 @@
+{
+  "id": "org-admin",
+  "name": "Vereins- & Teamverwaltung",
+  "kurzbeschreibung": "Verwaltet Vereine, Teams, Archivierung, Mitglieder, Gruppen und Einladungslinks.",
+  "version": "1.0.0",
+  "sdkVersion": "2.0",
+  "minCoreVersion": "0.2.0",
+  "author": "moritztw",
+  "repositoryUrl": "https://github.com/moritztw/SidelineOS-org-admin",
+  "icon": "users",
+  "permissions": [
+    "db:plugin-schema",
+    "ui:club-panel",
+    "ui:system-panel",
+    "notifications:send",
+    "core:org-manage",
+    "core:users-manage"
+  ],
+  "navigation": {
+    "surface": "system",
+    "scopes": ["club", "global"],
+    "settingsPanels": [
+      {
+        "id": "club-teams",
+        "target": "club",
+        "group": "Verein",
+        "label": "Teams & Archiv",
+        "routeSegment": "teams",
+        "requiredClubRoles": ["CLUB_ADMIN"]
+      },
+      {
+        "id": "club-members",
+        "target": "club",
+        "group": "Verein",
+        "label": "Vereinsmitglieder",
+        "routeSegment": "members",
+        "requiredClubRoles": ["CLUB_ADMIN"]
+      },
+      {
+        "id": "club-invites",
+        "target": "club",
+        "group": "Verein",
+        "label": "Einladungen",
+        "routeSegment": "invites",
+        "requiredTeamRoles": ["TEAM_ADMIN"]
+      },
+      {
+        "id": "club-modules",
+        "target": "club",
+        "group": "Verein",
+        "label": "Module",
+        "routeSegment": "modules",
+        "requiredClubRoles": ["CLUB_ADMIN"]
+      },
+      {
+        "id": "system-clubs",
+        "target": "system",
+        "group": "Mandanten",
+        "label": "Vereine anlegen",
+        "routeSegment": "clubs"
+      }
+    ]
+  }
+}

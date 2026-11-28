@@ -1,0 +1,6 @@
+{
+  "name": "SidelineOS-org-admin",
+  "description": "Offizielles SidelineOS System-Plugin (SDK v2.0) für Vereins-, Team-, Mitglieder-, Gruppen- und Einladungsverwaltung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
