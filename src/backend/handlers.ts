@@ -1052,37 +1052,62 @@ async function handleClubScope(
   // 5. Vereins-Module (`club-modules` Panel)
   // ==========================================================================
 
+  const holeModulAdapter = () => {
+    // 1. Bevorzugt: Mandantengebundene Modul-Methoden auf coreAdmin.org (falls vom Core bereitgestellt)
+    if (
+      org.listAvailableModules &&
+      org.listScopeModules &&
+      org.setScopeModuleEnabled
+    ) {
+      return {
+        listModules: () => org.listAvailableModules!(),
+        listScopeModules: (scopeTyp: 'club' | 'team', scopeId: string) =>
+          org.listScopeModules!(scopeTyp, scopeId),
+        setScopeModuleEnabled: (
+          scopeTyp: 'club' | 'team',
+          scopeId: string,
+          pluginId: string,
+          enabled: boolean
+        ) => org.setScopeModuleEnabled!(scopeTyp, scopeId, pluginId, enabled),
+      };
+    }
+
+    // 2. Alternativ: coreAdmin.plugins (wenn Core core:plugins-manage für CLUB_ADMIN mandantenbezogen freigibt)
+    const corePlugins = ctx.coreAdmin?.plugins;
+    if (corePlugins) {
+      return {
+        listModules: () => corePlugins.listInstalled(),
+        listScopeModules: (scopeTyp: 'club' | 'team', scopeId: string) =>
+          corePlugins.listScopeModules(scopeTyp, scopeId),
+        setScopeModuleEnabled: (
+          scopeTyp: 'club' | 'team',
+          scopeId: string,
+          pluginId: string,
+          enabled: boolean
+        ) => corePlugins.setScopeModuleEnabled(scopeTyp, scopeId, pluginId, enabled),
+      };
+    }
+
+    return null;
+  };
+
   if (method === 'GET' && pfad === '/modules') {
     if (!rechte.istClubAdmin) {
       return fehler(403, 'Nur Vereinsadmins dürfen Vereinsmodule verwalten.');
     }
 
-    const corePlugins = ctx.coreAdmin.plugins;
-    const savedRows: ClubModuleSettingRow[] = [];
-    try {
-      const res = await ctx.db.query<ClubModuleSettingRow>(
-        `SELECT club_id, scope_typ, scope_id, plugin_id, enabled, updated_at
-         FROM club_module_settings
-         WHERE club_id = $1`,
-        [clubId]
-      );
-      savedRows.push(...res.rows);
-    } catch {
-      // Optional
-    }
-
-    const savedMap = new Map<string, boolean>();
-    for (const r of savedRows) {
-      savedMap.set(`${r.scope_typ}:${r.scope_id}:${r.plugin_id}`, Boolean(r.enabled));
-    }
-
+    const modulAdapter = holeModulAdapter();
     const modules: ClubModulEintragDTO[] = [];
-    if (corePlugins) {
-      const installed = await corePlugins.listInstalled();
-      const clubAktive = new Set(await corePlugins.listScopeModules('club', clubId));
+
+    if (modulAdapter) {
+      const installed = await modulAdapter.listModules();
+      const clubAktive = new Set(await modulAdapter.listScopeModules('club', clubId));
       const teamAktiveMap = new Map<string, Set<string>>();
       for (const team of rechte.alleTeams) {
-        teamAktiveMap.set(team.id, new Set(await corePlugins.listScopeModules('team', team.id)));
+        teamAktiveMap.set(
+          team.id,
+          new Set(await modulAdapter.listScopeModules('team', team.id))
+        );
       }
 
       for (const p of installed) {
@@ -1102,35 +1127,16 @@ async function handleClubScope(
           quelle: 'core',
         });
       }
-    } else {
-      // Gespeicherte Vereins-Freigaben aus plugin_org_admin.club_module_settings
-      const bekannteIds = new Set<string>();
-      for (const r of savedRows) {
-        bekannteIds.add(r.plugin_id);
-      }
-      for (const pluginId of bekannteIds) {
-        const teamAktivMap: Record<string, boolean> = {};
-        for (const team of rechte.alleTeams) {
-          teamAktivMap[team.id] = savedMap.get(`team:${team.id}:${pluginId}`) ?? false;
-        }
-        modules.push({
-          pluginId,
-          name: pluginId,
-          kurzbeschreibung: 'Vereins-Modulkonfiguration',
-          version: '—',
-          scopes: ['club', 'team'],
-          clubAktiv: savedMap.get(`club:${clubId}:${pluginId}`) ?? false,
-          teamAktivMap,
-          quelle: 'plugin-settings',
-        });
-      }
+
+      modules.sort((a, b) => a.name.localeCompare(b.name, 'de'));
     }
 
     return json(200, {
       clubId,
       teams: rechte.alleTeams,
       modules,
-      coreSteuerungAktiv: Boolean(corePlugins),
+      coreSteuerungAktiv: Boolean(modulAdapter),
+      hinweisCode: modulAdapter ? null : 'CORE_SCOPE_MODULES_UNAVAILABLE',
     });
   }
 
@@ -1140,14 +1146,51 @@ async function handleClubScope(
       return fehler(403, 'Nur Vereinsadmins dürfen Module aktivieren oder deaktivieren.');
     }
 
+    const modulAdapter = holeModulAdapter();
+    if (!modulAdapter) {
+      return fehler(
+        501,
+        'Die laufende SidelineOS-Core-Version stellt Vereinsadmins noch keinen Schreibzugriff auf Scope-Module (core.scope_modules) bereit.',
+        'CORE_SCOPE_MODULES_UNAVAILABLE'
+      );
+    }
+
     const pluginId = decodeURIComponent(toggleModuleMatch[1]);
     if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(pluginId)) {
       return fehler(400, 'Ungültige Plugin-ID.');
     }
 
     const body = leseObjektBody(req.body);
+    const enabled = body.enabled === true;
+
+    // Komfort-Aktion: Modul für alle aktiven Teams des Vereins gleichzeitig schalten
+    if (body.scopeTyp === 'all-teams') {
+      const aktiveTeams = rechte.alleTeams.filter((t) => t.status === 'ACTIVE');
+      for (const team of aktiveTeams) {
+        await modulAdapter.setScopeModuleEnabled('team', team.id, pluginId, enabled);
+        try {
+          await ctx.db.query(
+            `INSERT INTO club_module_settings (club_id, scope_typ, scope_id, plugin_id, enabled, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (club_id, scope_typ, scope_id, plugin_id)
+             DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at`,
+            [clubId, 'team', team.id, pluginId, enabled, new Date().toISOString()]
+          );
+        } catch {
+          // Optional
+        }
+      }
+      return json(200, {
+        ok: true,
+        pluginId,
+        scopeTyp: 'all-teams',
+        updatedTeamIds: aktiveTeams.map((t) => t.id),
+        enabled,
+      });
+    }
+
     if (!istGueltigerScopeTyp(body.scopeTyp)) {
-      return fehler(400, 'scopeTyp muss "club" oder "team" sein.');
+      return fehler(400, 'scopeTyp muss "club", "team" oder "all-teams" sein.');
     }
     const scopeId =
       typeof body.scopeId === 'string' && body.scopeId.trim()
@@ -1165,11 +1208,7 @@ async function handleClubScope(
       return fehler(404, 'Team gehört nicht zu diesem Verein.');
     }
 
-    const enabled = body.enabled === true;
-
-    if (ctx.coreAdmin.plugins) {
-      await ctx.coreAdmin.plugins.setScopeModuleEnabled(body.scopeTyp, scopeId, pluginId, enabled);
-    }
+    await modulAdapter.setScopeModuleEnabled(body.scopeTyp, scopeId, pluginId, enabled);
 
     try {
       await ctx.db.query(

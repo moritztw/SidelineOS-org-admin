@@ -420,6 +420,22 @@ declare module '@sidelineos/plugin-sdk' {
     }): Promise<{ einladung: EinladungEintrag; token: string; pfad: string }>;
     listInvitations(clubId: string): Promise<EinladungEintrag[]>;
     revokeInvitation(invitationId: string): Promise<boolean>;
+    /** Optionale Core-Erweiterung für mandantengebundene Modulverwaltung durch CLUB_ADMIN. */
+    listAvailableModules?(): Promise<
+      Array<{
+        pluginId: PluginId;
+        version: string;
+        enabledGlobally: boolean;
+        manifest: PluginManifest;
+      }>
+    >;
+    listScopeModules?(scopeTyp: ScopeTyp, scopeId: string): Promise<PluginId[]>;
+    setScopeModuleEnabled?(
+      scopeTyp: ScopeTyp,
+      scopeId: string,
+      pluginId: PluginId,
+      enabled: boolean
+    ): Promise<void>;
   }
 
   export interface PluginCoreUsersScope {

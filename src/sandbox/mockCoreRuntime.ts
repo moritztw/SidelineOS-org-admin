@@ -68,10 +68,17 @@ interface InstalledAppPluginSeed {
 
 const DEMO_APP_PLUGINS: readonly InstalledAppPluginSeed[] = [
   {
-    pluginId: 'video',
-    name: 'Film Room & Videoanalyse',
-    kurzbeschreibung: '25-fps-Telestration, Hudl-Breakdown, Sync-Editor und Smart Playlists.',
-    version: '2.1.0',
+    pluginId: 'video-analysis',
+    name: 'Videoanalyse',
+    kurzbeschreibung: 'Film Room, 25-fps-Telestration, Hudl-Breakdown, Sync-Editor und Smart Playlists.',
+    version: '2.0.0',
+    scopes: ['team', 'club'],
+  },
+  {
+    pluginId: 'attendance',
+    name: 'Anwesenheit & Kalender',
+    kurzbeschreibung: 'Teamkalender, zielgruppengenaue Einladungen über flexible Gruppen, Check-In und Statistiken.',
+    version: '2.0.0',
     scopes: ['team'],
   },
   {
@@ -80,13 +87,6 @@ const DEMO_APP_PLUGINS: readonly InstalledAppPluginSeed[] = [
     kurzbeschreibung: 'Spielzüge, Formationen, Installationspläne und interaktive Quizze.',
     version: '1.4.2',
     scopes: ['team'],
-  },
-  {
-    pluginId: 'attendance',
-    name: 'Anwesenheit & Trainingsplanung',
-    kurzbeschreibung: 'Zu-/Absagen für Trainingseinheiten, Spieltage und Vereinsveranstaltungen.',
-    version: '1.2.0',
-    scopes: ['club', 'team'],
   },
 ];
 
@@ -384,10 +384,10 @@ export class MockSidelineCoreRuntime {
     ];
 
     this.scopeModules = new Map<string, Set<string>>([
-      ['club:club_monarchs', new Set(['attendance'])],
-      ['team:team_herren', new Set(['video', 'playbook', 'attendance'])],
+      ['club:club_monarchs', new Set(['video-analysis'])],
+      ['team:team_herren', new Set(['video-analysis', 'playbook', 'attendance'])],
       ['team:team_u19', new Set(['playbook', 'attendance'])],
-      ['team:team_sparta_1', new Set(['video', 'attendance'])],
+      ['team:team_sparta_1', new Set(['video-analysis', 'attendance'])],
     ]);
   }
 

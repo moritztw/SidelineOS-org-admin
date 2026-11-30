@@ -84,7 +84,7 @@ export interface ClubModulEintragDTO {
   scopes: Array<'club' | 'team' | 'global'>;
   clubAktiv: boolean;
   teamAktivMap: Record<string, boolean>;
-  quelle: 'core' | 'plugin-settings';
+  quelle: 'core' | 'runtime-discovery' | 'plugin-settings';
 }
 
 export interface ClubModuleAntwortDTO {
@@ -92,6 +92,7 @@ export interface ClubModuleAntwortDTO {
   teams: TeamKontext[];
   modules: ClubModulEintragDTO[];
   coreSteuerungAktiv: boolean;
+  hinweisCode?: 'CORE_SCOPE_MODULES_UNAVAILABLE' | null;
 }
 
 /** Strikte Metadaten-only-Ansicht für Sysadmins (#23) — keinerlei Vereinsinhalte. */

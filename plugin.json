@@ -14,7 +14,8 @@
     "ui:system-panel",
     "notifications:send",
     "core:org-manage",
-    "core:users-manage"
+    "core:users-manage",
+    "core:plugins-manage"
   ],
   "navigation": {
     "surface": "system",

@@ -729,3 +729,146 @@ describe('Sysadmin Mandanten-Onboarding (#23)', () => {
     assert.equal(res.status, 403);
   });
 });
+
+describe('Vereins- & Teammodule (Issue #1)', () => {
+  it('meldet coreSteuerungAktiv=false und 501, wenn Core noch keinen Scope-Modul-Adapter für CLUB_ADMIN liefert', async () => {
+    const store = erstelleTestStore();
+    const ctx = baueTestKontext(store, {
+      userUuid: 'u_club_admin',
+      clubId: 'club_1',
+      clubRolle: 'CLUB_ADMIN',
+      effektiveTeamRolle: 'TEAM_ADMIN',
+    });
+
+    const listRes = await handleOrgAdminRequest(req('GET', '/modules', 'club'), ctx);
+    assert.equal(listRes.status, 200);
+    const body = listRes.body as {
+      coreSteuerungAktiv: boolean;
+      hinweisCode: string | null;
+      modules: unknown[];
+    };
+    assert.equal(body.coreSteuerungAktiv, false);
+    assert.equal(body.hinweisCode, 'CORE_SCOPE_MODULES_UNAVAILABLE');
+    assert.equal(body.modules.length, 0);
+
+    const putRes = await handleOrgAdminRequest(
+      req('PUT', '/modules/attendance', 'club', {
+        scopeTyp: 'team',
+        scopeId: 'team_herren',
+        enabled: true,
+      }),
+      ctx
+    );
+    assert.equal(putRes.status, 501);
+  });
+
+  it('listet und schaltet Fachmodule pro Team, Verein und für alle Teams über coreAdmin.org / coreAdmin.plugins', async () => {
+    const store = erstelleTestStore();
+    const scopeMap = new Map<string, Set<string>>();
+    const ctx = baueTestKontext(store, {
+      userUuid: 'u_club_admin',
+      clubId: 'club_1',
+      clubRolle: 'CLUB_ADMIN',
+      effektiveTeamRolle: 'TEAM_ADMIN',
+    });
+
+    // Core stellt mandantengebundene Modul-Methoden auf coreAdmin.org bereit
+    ctx.coreAdmin!.org!.listAvailableModules = async () => [
+      {
+        pluginId: 'attendance',
+        version: '2.0.0',
+        enabledGlobally: true,
+        manifest: {
+          id: 'attendance',
+          name: 'Anwesenheit & Kalender',
+          kurzbeschreibung: 'Teamkalender und Check-In',
+          version: '2.0.0',
+          sdkVersion: '2.0',
+          minCoreVersion: '0.2.0',
+          icon: 'clipboard-check',
+          permissions: [],
+          navigation: { surface: 'app', scopes: ['team'] },
+        },
+      },
+      {
+        pluginId: 'video-analysis',
+        version: '2.0.0',
+        enabledGlobally: true,
+        manifest: {
+          id: 'video-analysis',
+          name: 'Videoanalyse',
+          kurzbeschreibung: 'Film Room',
+          version: '2.0.0',
+          sdkVersion: '2.0',
+          minCoreVersion: '0.2.0',
+          icon: 'film',
+          permissions: [],
+          navigation: { surface: 'app', scopes: ['team', 'club'] },
+        },
+      },
+      {
+        pluginId: 'org-admin',
+        version: '1.0.0',
+        enabledGlobally: true,
+        manifest,
+      },
+    ];
+    ctx.coreAdmin!.org!.listScopeModules = async (scopeTyp, scopeId) =>
+      Array.from(scopeMap.get(`${scopeTyp}:${scopeId}`) ?? []);
+    ctx.coreAdmin!.org!.setScopeModuleEnabled = async (scopeTyp, scopeId, pluginId, enabled) => {
+      const key = `${scopeTyp}:${scopeId}`;
+      const set = scopeMap.get(key) ?? new Set<string>();
+      if (enabled) set.add(pluginId);
+      else set.delete(pluginId);
+      scopeMap.set(key, set);
+    };
+
+    // Einzelnes Team aktivieren
+    const enableOne = await handleOrgAdminRequest(
+      req('PUT', '/modules/attendance', 'club', {
+        scopeTyp: 'team',
+        scopeId: 'team_herren',
+        enabled: true,
+      }),
+      ctx
+    );
+    assert.equal(enableOne.status, 200);
+
+    // Fremdes Team wird blockiert
+    const foreignTeam = await handleOrgAdminRequest(
+      req('PUT', '/modules/attendance', 'club', {
+        scopeTyp: 'team',
+        scopeId: 'team_fremd',
+        enabled: true,
+      }),
+      ctx
+    );
+    assert.equal(foreignTeam.status, 404);
+
+    // Alle aktiven Teams gleichzeitig aktivieren
+    const enableAll = await handleOrgAdminRequest(
+      req('PUT', '/modules/attendance', 'club', {
+        scopeTyp: 'all-teams',
+        enabled: true,
+      }),
+      ctx
+    );
+    assert.equal(enableAll.status, 200);
+
+    const listRes = await handleOrgAdminRequest(req('GET', '/modules', 'club'), ctx);
+    assert.equal(listRes.status, 200);
+    const listBody = listRes.body as {
+      coreSteuerungAktiv: boolean;
+      modules: Array<{ pluginId: string; teamAktivMap: Record<string, boolean> }>;
+    };
+    assert.equal(listBody.coreSteuerungAktiv, true);
+    // Nur surface === 'app' (ohne org-admin system-plugin)
+    assert.deepEqual(
+      listBody.modules.map((m) => m.pluginId),
+      ['attendance', 'video-analysis']
+    );
+    assert.equal(listBody.modules[0].teamAktivMap.team_herren, true);
+    assert.equal(listBody.modules[0].teamAktivMap.team_u19, true);
+  });
+});
+
