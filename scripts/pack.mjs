@@ -55,10 +55,12 @@ export async function packPlugin() {
   const manifestPath = path.join(ROOT_DIR, 'plugin.json');
   const distDir = path.join(ROOT_DIR, 'dist');
   const clientJsPath = path.join(distDir, 'client.js');
+  const clientCssPath = path.join(distDir, 'client.css');
   const serverJsPath = path.join(distDir, 'server.js');
 
   await fs.access(manifestPath);
   await fs.access(clientJsPath);
+  await fs.access(clientCssPath);
   await fs.access(serverJsPath);
 
   const manifestBuf = await fs.readFile(manifestPath);
@@ -68,6 +70,7 @@ export async function packPlugin() {
   const dateien = {
     'plugin.json': manifestBuf,
     'dist/client.js': await fs.readFile(clientJsPath),
+    'dist/client.css': await fs.readFile(clientCssPath),
     'dist/server.js': await fs.readFile(serverJsPath),
   };
 

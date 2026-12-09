@@ -20,7 +20,7 @@ SidelineOS-org-admin/
 ├── package.json
 ├── plugin.json
 ├── scripts/
-│   ├── build-plugin.mjs        # Erzeugt dist/client.js & dist/server.js
+│   ├── build-plugin.mjs        # Erzeugt dist/client.js, dist/client.css (scoped) & dist/server.js
 │   └── pack.mjs                # Erzeugt USTAR-konformes build-release/org-admin.tar.gz
 ├── src/
 │   ├── manifest.ts
@@ -32,6 +32,7 @@ SidelineOS-org-admin/
 │   │   └── handlers.ts         # Club- & System-Scope-Routen
 │   └── frontend/
 │       ├── index.ts / .tsx     # definierePlugin({ manifest, SettingsPanel })
+│       ├── plugin.css          # Scoped Tailwind-v4-Plugin-Stylesheet ohne Preflight/:root-Overrides
 │       ├── TeamsPanel.tsx      # Team CRUD, Akzentfarbe, Archivieren/Reaktivieren (#23, #25)
 │       ├── MembersPanel.tsx    # Zentrale Vereinsmitglieder, Team-Zuweisung & Entfernung (#26, #2)
 │       ├── TeamMembersPanel.tsx # Team-Kader-Verwaltung für TEAM_ADMIN & CLUB_ADMIN (#2)
@@ -53,7 +54,7 @@ npm run dev
 npm run lint
 npm test
 
-# Plugin-Bundles bauen (dist/client.js + dist/server.js)
+# Plugin-Bundles bauen (dist/client.js + dist/client.css + dist/server.js)
 npm run build:plugin
 
 # Release-Archiv für SidelineOS-Core erzeugen (build-release/org-admin.tar.gz + .sha256)

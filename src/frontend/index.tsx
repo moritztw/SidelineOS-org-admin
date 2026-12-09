@@ -9,7 +9,7 @@ import { TeamMembersPanel } from './TeamMembersPanel.tsx';
 import { TeamsPanel } from './TeamsPanel.tsx';
 import { tText } from './i18n.ts';
 
-export function OrgAdminSettingsPanel(props: PluginSettingsPanelProps) {
+function renderPanelInhalt(props: PluginSettingsPanelProps) {
   switch (props.panelId) {
     case 'club-teams':
       return <TeamsPanel {...props} />;
@@ -36,6 +36,10 @@ export function OrgAdminSettingsPanel(props: PluginSettingsPanelProps) {
         </section>
       );
   }
+}
+
+export function OrgAdminSettingsPanel(props: PluginSettingsPanelProps) {
+  return <div data-sl-plugin="org-admin">{renderPanelInhalt(props)}</div>;
 }
 
 export const plugin = definierePlugin({
