@@ -4,6 +4,8 @@ import { InvitesPanel } from './InvitesPanel.tsx';
 import { MembersPanel } from './MembersPanel.tsx';
 import { ModulesPanel } from './ModulesPanel.tsx';
 import { SystemClubsPanel } from './SystemClubsPanel.tsx';
+import { SystemUsersPanel } from './SystemUsersPanel.tsx';
+import { TeamMembersPanel } from './TeamMembersPanel.tsx';
 import { TeamsPanel } from './TeamsPanel.tsx';
 import { tText } from './i18n.ts';
 
@@ -13,12 +15,16 @@ export function OrgAdminSettingsPanel(props: PluginSettingsPanelProps) {
       return <TeamsPanel {...props} />;
     case 'club-members':
       return <MembersPanel {...props} />;
+    case 'club-team-members':
+      return <TeamMembersPanel {...props} />;
     case 'club-invites':
       return <InvitesPanel {...props} />;
     case 'club-modules':
       return <ModulesPanel {...props} />;
     case 'system-clubs':
       return <SystemClubsPanel {...props} />;
+    case 'system-users':
+      return <SystemUsersPanel {...props} />;
     default:
       return (
         <section className="rounded-lg border border-sl-border bg-sl-surface p-6 text-sm text-sl-muted">

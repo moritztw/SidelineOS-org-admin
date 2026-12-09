@@ -1,8 +1,8 @@
 {
   "id": "org-admin",
   "name": "Vereins- & Teamverwaltung",
-  "kurzbeschreibung": "Verwaltet Vereine, Teams, Archivierung, Mitglieder, Gruppen und Einladungslinks.",
-  "version": "1.0.0",
+  "kurzbeschreibung": "Verwaltet Vereine, Teams, Archivierung, Mitglieder, Gruppen, Einladungslinks, Vereinsmodule sowie globale Benutzerkonten und Registrierung.",
+  "version": "1.1.0",
   "sdkVersion": "2.0",
   "minCoreVersion": "0.2.0",
   "author": "moritztw",
@@ -14,8 +14,7 @@
     "ui:system-panel",
     "notifications:send",
     "core:org-manage",
-    "core:users-manage",
-    "core:plugins-manage"
+    "core:users-manage"
   ],
   "navigation": {
     "surface": "system",
@@ -36,6 +35,14 @@
         "label": "Vereinsmitglieder",
         "routeSegment": "members",
         "requiredClubRoles": ["CLUB_ADMIN"]
+      },
+      {
+        "id": "club-team-members",
+        "target": "club",
+        "group": "Team",
+        "label": "Team-Mitglieder",
+        "routeSegment": "team-members",
+        "requiredTeamRoles": ["TEAM_ADMIN"]
       },
       {
         "id": "club-invites",
@@ -59,6 +66,13 @@
         "group": "Mandanten",
         "label": "Vereine anlegen",
         "routeSegment": "clubs"
+      },
+      {
+        "id": "system-users",
+        "target": "system",
+        "group": "Mandanten",
+        "label": "Benutzer & Registrierung",
+        "routeSegment": "users"
       }
     ]
   }

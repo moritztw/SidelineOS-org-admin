@@ -189,8 +189,8 @@ export function ModulesPanel({
             <p>
               {tText(
                 locale,
-                'Die installierte Core-Version stellt die Scope-Modul-Steuerung (core.scope_modules) aktuell nur für Sysadmins bereit oder die Capability "core:plugins-manage" ist für org-admin im Notfall-Admin noch nicht freigegeben. Installierte Fachmodule werden hier im Lesemodus angezeigt.',
-                'The running Core version currently limits scope-module management (core.scope_modules) to sysadmins, or the "core:plugins-manage" capability has not been approved for org-admin yet. Installed modules are shown in read-only mode.'
+                'Die laufende Core-Version stellt die mandantengebundene Scope-Modul-Steuerung (ctx.coreAdmin.org.setScopeModuleEnabled) noch nicht bereit oder die Capability "core:org-manage" ist für org-admin nicht freigegeben. Installierte Fachmodule werden hier im Lesemodus angezeigt.',
+                'The running Core version does not expose club-scoped module management (ctx.coreAdmin.org.setScopeModuleEnabled) yet, or the "core:org-manage" capability is not approved for org-admin. Installed modules are shown in read-only mode.'
               )}
             </p>
           </div>

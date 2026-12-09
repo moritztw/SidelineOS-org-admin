@@ -324,9 +324,18 @@ export function InvitesPanel({
         onSubmit={handleErstellen}
         className="rounded-lg border border-sl-border bg-sl-surface p-5 space-y-4"
       >
-        <h2 className="font-display text-sm font-semibold text-sl-heading">
-          {tText(locale, 'Neuen Einladungslink erzeugen', 'Create Invitation Link')}
-        </h2>
+        <div className="space-y-1">
+          <h2 className="font-display text-sm font-semibold text-sl-heading">
+            {tText(locale, 'Neuen Einladungslink erzeugen', 'Create Invitation Link')}
+          </h2>
+          <p className="text-xs text-sl-muted">
+            {tText(
+              locale,
+              'Bestehende SidelineOS-Konten werden beim Öffnen von /invite/<token> direkt dem Verein bzw. Team zugeordnet. Neue Nutzer erhalten automatisch ein eigenes Konto inkl. persönlichem Workspace.',
+              'Existing SidelineOS accounts are linked directly when opening /invite/<token>. New users receive an autonomous account with their own personal workspace.'
+            )}
+          </p>
+        </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <label className="block space-y-1.5">

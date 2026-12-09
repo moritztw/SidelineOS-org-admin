@@ -15,7 +15,12 @@ declare module '@sidelineos/plugin-sdk' {
   /** Team-Lebenszyklus (#25): Archivierte Teams bleiben im Lesemodus erhalten. */
   export type TeamStatus = 'ACTIVE' | 'ARCHIVED';
 
-  export type ScopeTyp = 'club' | 'team';
+  export type ScopeTyp = 'user' | 'club' | 'team';
+
+  export type BenutzerAccountStatus = 'ACTIVE' | 'SUSPENDED' | 'DELETED';
+  export type ProfilSichtbarkeit = 'private' | 'authenticated' | 'public';
+  export type RegistrierungsModus = 'open' | 'invite_only' | 'closed';
+
   export type NotificationPrioritaet = 'info' | 'warning' | 'urgent';
 
   export const SIDELINE_SDK_VERSION: '2.0';
@@ -63,18 +68,6 @@ declare module '@sidelineos/plugin-sdk' {
     permission: PluginPermission
   ): permission is PrivilegiertePluginPermission;
 
-  export interface BenutzerKonto {
-    uuid: string;
-    benutzername: string;
-    vollerName: string;
-    email: string;
-    istSysadmin: boolean;
-    preferredLocale: UnterstuetzteSprache;
-    preferredTheme?: string;
-    metadata: Record<string, unknown>;
-    erstelltAm: string;
-  }
-
   export interface ClubSpeicherStatus {
     nodeId: string;
     quotaBytes: number | null;
@@ -83,6 +76,23 @@ declare module '@sidelineos/plugin-sdk' {
     auslastungProzent: number | null;
     softLimitErreicht: boolean;
     hardLimitErreicht: boolean;
+  }
+
+  export type BenutzerSpeicherStatus = ClubSpeicherStatus;
+
+  export interface BenutzerKonto {
+    uuid: string;
+    benutzername: string;
+    vollerName: string;
+    email: string;
+    istSysadmin: boolean;
+    accountStatus?: BenutzerAccountStatus;
+    profileVisibility?: ProfilSichtbarkeit;
+    speicher?: ClubSpeicherStatus;
+    preferredLocale: UnterstuetzteSprache;
+    preferredTheme?: string;
+    metadata: Record<string, unknown>;
+    erstelltAm: string;
   }
 
   export interface ClubKontext {
@@ -169,7 +179,7 @@ declare module '@sidelineos/plugin-sdk' {
   }
 
   export type PluginSurfaceTyp = 'app' | 'headless' | 'system';
-  export type PluginScopeEbene = 'club' | 'team' | 'global';
+  export type PluginScopeEbene = 'user' | 'club' | 'team' | 'global';
   export type SettingsPanelZiel = 'account' | 'club' | 'system';
 
   export interface PluginSidebarItem {
@@ -369,6 +379,12 @@ declare module '@sidelineos/plugin-sdk' {
     listChannels(): Promise<PluginNotificationChannelInfo[]>;
   }
 
+  export interface VerfuegbaresFachModulInfo {
+    pluginId: PluginId;
+    version: string;
+    manifest: PluginManifest;
+  }
+
   export interface PluginCoreOrgScope {
     listClubs(): Promise<ClubKontext[]>;
     createClub(input: {
@@ -400,6 +416,8 @@ declare module '@sidelineos/plugin-sdk' {
       rolle: ClubRolle;
       status?: MitgliedschaftStatus;
     }): Promise<ClubMitgliedschaft>;
+    /** Optionale Core-Erweiterung (#2): Entfernt Vereinsmitgliedschaft inkl. Team-Zuordnungen ohne Löschen des autarken User-Kontos. */
+    removeClubMembership?(clubId: string, userUuid: string): Promise<boolean>;
     listTeamMembers(teamId: string): Promise<Array<TeamMitgliedschaft & { user: BenutzerKonto }>>;
     upsertTeamMembership(input: {
       userUuid: string;
@@ -408,6 +426,8 @@ declare module '@sidelineos/plugin-sdk' {
       groups?: string[];
       status?: MitgliedschaftStatus;
     }): Promise<TeamMitgliedschaft>;
+    /** Optionale Core-Erweiterung (#2): Entfernt Teammitgliedschaft ohne Vereinsmitgliedschaft oder User-Konto anzutasten. */
+    removeTeamMembership?(teamId: string, userUuid: string): Promise<boolean>;
     createInvitation(input: {
       clubId: string;
       teamId?: string | null;
@@ -420,17 +440,12 @@ declare module '@sidelineos/plugin-sdk' {
     }): Promise<{ einladung: EinladungEintrag; token: string; pfad: string }>;
     listInvitations(clubId: string): Promise<EinladungEintrag[]>;
     revokeInvitation(invitationId: string): Promise<boolean>;
-    /** Optionale Core-Erweiterung für mandantengebundene Modulverwaltung durch CLUB_ADMIN. */
-    listAvailableModules?(): Promise<
-      Array<{
-        pluginId: PluginId;
-        version: string;
-        enabledGlobally: boolean;
-        manifest: PluginManifest;
-      }>
-    >;
-    listScopeModules?(scopeTyp: ScopeTyp, scopeId: string): Promise<PluginId[]>;
-    setScopeModuleEnabled?(
+    /** Liefert ausschließlich global aktivierte Fachmodule (`surface === 'app'`) für Vereinsadmins (#28). */
+    listAvailableModules(): Promise<VerfuegbaresFachModulInfo[]>;
+    /** Liest freigeschaltete Module für den eigenen Verein oder eigene Teams (#28). */
+    listScopeModules(scopeTyp: ScopeTyp, scopeId: string): Promise<PluginId[]>;
+    /** Schaltet ein global aktives Fachmodul für den eigenen Verein oder ein eigenes Team frei/aus (#28). */
+    setScopeModuleEnabled(
       scopeTyp: ScopeTyp,
       scopeId: string,
       pluginId: PluginId,
@@ -455,9 +470,38 @@ declare module '@sidelineos/plugin-sdk' {
         vollerName?: string;
         email?: string;
         istSysadmin?: boolean;
+        accountStatus?: BenutzerAccountStatus;
         metadata?: Record<string, unknown>;
       }
     ): Promise<BenutzerKonto | null>;
+    /** Erzeugt ein einmaliges Passwort-Reset-Token (Standard: 24h, 1–168h konfigurierbar). */
+    createPasswordResetToken(
+      userUuid: string,
+      expiresInHours?: number
+    ): Promise<{ token: string; gueltigBis: string }>;
+    /** DSGVO-konforme Löschung (Core schützt aktives Eigenkonto und letzten aktiven Sysadmin). */
+    deleteUser(userUuid: string): Promise<boolean>;
+    /** Liest den globalen Registrierungs-Modus (`open` | `invite_only` | `closed`). */
+    getRegistrationMode(): Promise<RegistrierungsModus>;
+    /** Setzt den globalen Registrierungs-Modus (`open` | `invite_only` | `closed`). */
+    setRegistrationMode(mode: RegistrierungsModus): Promise<RegistrierungsModus>;
+  }
+
+  export interface PluginUpgradeErgebnis {
+    pluginId: PluginId;
+    version: string;
+    previousVersion: string | null;
+    approvedCapabilities: PrivilegiertePluginPermission[];
+    pendingCapabilities: PrivilegiertePluginPermission[];
+    reloadRequired: boolean;
+  }
+
+  export interface PluginRollbackErgebnis {
+    pluginId: PluginId;
+    version: string;
+    rolledBackFromVersion: string;
+    reloadRequired: boolean;
+    dbHinweis: string;
   }
 
   export interface PluginCorePluginsScope {
@@ -465,8 +509,10 @@ declare module '@sidelineos/plugin-sdk' {
       Array<{
         pluginId: PluginId;
         version: string;
+        previousVersion?: string | null;
         enabledGlobally: boolean;
         approvedCapabilities: PrivilegiertePluginPermission[];
+        pendingCapabilities?: PrivilegiertePluginPermission[];
         manifest: PluginManifest;
         lastError?: string | null;
       }>
@@ -484,6 +530,11 @@ declare module '@sidelineos/plugin-sdk' {
       sourceLabel?: string
     ): Promise<{ pluginId: PluginId; version: string }>;
     installArchiveUrl(archiveUrl: string): Promise<{ pluginId: PluginId; version: string }>;
+    upgradePlugin(
+      pluginId: PluginId,
+      source: { archiveUrl?: string; archiveBuffer?: Uint8Array; sourceLabel?: string }
+    ): Promise<PluginUpgradeErgebnis>;
+    rollbackPlugin(pluginId: PluginId): Promise<PluginRollbackErgebnis>;
     uninstall(pluginId: PluginId): Promise<boolean>;
   }
 
@@ -563,7 +614,7 @@ declare module '@sidelineos/plugin-sdk' {
   export interface PluginBackendAnfrage {
     method: string;
     path: string;
-    scope: 'team' | 'club' | 'system';
+    scope: 'user' | 'team' | 'club' | 'system';
     params: Record<string, string>;
     query: Record<string, unknown>;
     body: unknown;

@@ -5,6 +5,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  UserMinus,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -47,6 +48,13 @@ export function MembersPanel({
   const [zielTeamRolle, setZielTeamRolle] = useState<TeamRolle>('MEMBER');
   const [gruppenListe, setGruppenListe] = useState<string[]>([]);
   const [neueGruppeInput, setNeueGruppeInput] = useState('');
+
+  // Entfernen-Bestätigung (#2 — kein window.confirm)
+  const [entfernenZiel, setEntfernenZiel] = useState<
+    | { kind: 'club'; mitglied: ClubMitgliedMitTeamsDTO }
+    | { kind: 'team'; mitglied: ClubMitgliedMitTeamsDTO; teamId: string; teamName: string }
+    | null
+  >(null);
 
   const ladeDaten = useCallback(async () => {
     setLaden(true);
@@ -208,6 +216,48 @@ export function MembersPanel({
     }
   }
 
+  async function handleEntfernenBestaetigen() {
+    if (!entfernenZiel) return;
+    const { mitglied } = entfernenZiel;
+    setSpeichertId(mitglied.user.uuid);
+    setFehler(null);
+    setErfolg(null);
+    try {
+      if (entfernenZiel.kind === 'club') {
+        await pluginApiJson(apiFetch, `/members/${encodeURIComponent(mitglied.user.uuid)}`, {
+          method: 'DELETE',
+        });
+        setErfolg(
+          tText(
+            locale,
+            `${mitglied.user.vollerName} wurde aus dem Verein entfernt. Das Benutzerkonto und der persönliche Workspace bleiben erhalten.`,
+            `Removed ${mitglied.user.vollerName} from the club. Their user account and personal workspace remain intact.`
+          )
+        );
+      } else {
+        await pluginApiJson(
+          apiFetch,
+          `/teams/${encodeURIComponent(entfernenZiel.teamId)}/members/${encodeURIComponent(mitglied.user.uuid)}`,
+          { method: 'DELETE' }
+        );
+        setErfolg(
+          tText(
+            locale,
+            `${mitglied.user.vollerName} wurde aus "${entfernenZiel.teamName}" entfernt.`,
+            `Removed ${mitglied.user.vollerName} from "${entfernenZiel.teamName}".`
+          )
+        );
+      }
+      setEntfernenZiel(null);
+      await ladeDaten();
+      await onContextRefresh();
+    } catch (err) {
+      setFehler(err instanceof Error ? err.message : 'Mitgliedschaft konnte nicht entfernt werden.');
+    } finally {
+      setSpeichertId(null);
+    }
+  }
+
   return (
     <section className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-sl-border pb-4">
@@ -278,6 +328,77 @@ export function MembersPanel({
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+      )}
+
+      {/* Entfernen-Bestätigung (#2) */}
+      {entfernenZiel && (
+        <div
+          role="dialog"
+          aria-modal="false"
+          className="rounded-lg border border-sl-danger/50 bg-sl-surface p-5 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="font-display text-sm font-semibold text-sl-danger-text">
+                {entfernenZiel.kind === 'club'
+                  ? tText(
+                      locale,
+                      `${entfernenZiel.mitglied.user.vollerName} aus dem Verein entfernen?`,
+                      `Remove ${entfernenZiel.mitglied.user.vollerName} from the club?`
+                    )
+                  : tText(
+                      locale,
+                      `${entfernenZiel.mitglied.user.vollerName} aus "${entfernenZiel.teamName}" entfernen?`,
+                      `Remove ${entfernenZiel.mitglied.user.vollerName} from "${entfernenZiel.teamName}"?`
+                    )}
+              </h2>
+              <p className="text-xs leading-relaxed text-sl-muted">
+                {entfernenZiel.kind === 'club'
+                  ? tText(
+                      locale,
+                      'Die Vereinsmitgliedschaft sowie alle Team-Zuordnungen innerhalb dieses Vereins werden entfernt. Das autarke SidelineOS-Benutzerkonto und der persönliche Workspace bleiben unverändert erhalten.',
+                      'The club membership and all team assignments within this club will be removed. The user keeps their autonomous SidelineOS account and personal workspace.'
+                    )
+                  : tText(
+                      locale,
+                      'Es wird ausschließlich die Mitgliedschaft in diesem Team entfernt. Vereinsmitgliedschaft und persönliches Konto bleiben bestehen.',
+                      'Only this team assignment will be removed. Club membership and personal account remain untouched.'
+                    )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEntfernenZiel(null)}
+              aria-label={tText(locale, 'Schließen', 'Close')}
+              className="text-sl-muted hover:text-sl-primary"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEntfernenZiel(null)}
+              className="rounded-lg border border-sl-border px-4 py-2 text-xs font-medium text-sl-muted hover:text-sl-primary"
+            >
+              {tText(locale, 'Abbrechen', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={speichertId === entfernenZiel.mitglied.user.uuid}
+              onClick={() => void handleEntfernenBestaetigen()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sl-danger bg-sl-danger/20 px-4 py-2 text-xs font-semibold text-sl-danger-text hover:bg-sl-danger/30 disabled:opacity-50 whitespace-nowrap"
+            >
+              <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {entfernenZiel.kind === 'club'
+                  ? tText(locale, 'Aus Verein entfernen', 'Remove from Club')
+                  : tText(locale, 'Aus Team entfernen', 'Remove from Team')}
+              </span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -615,7 +736,7 @@ export function MembersPanel({
                       ) : (
                         <div className="space-y-1.5">
                           {m.teams.map((tm) => (
-                            <div key={tm.teamId} className="text-xs">
+                            <div key={tm.teamId} className="flex flex-wrap items-center gap-1 text-xs">
                               <button
                                 type="button"
                                 onClick={() => oeffneTeamZuweisung(m, tm.teamId)}
@@ -627,7 +748,7 @@ export function MembersPanel({
                                 />
                                 <span>{tm.teamName}</span>
                               </button>
-                              <span className="mx-1.5 text-sl-subtle" aria-hidden="true">
+                              <span className="mx-1 text-sl-subtle" aria-hidden="true">
                                 ·
                               </span>
                               <span className="font-mono text-sl-muted">
@@ -635,11 +756,39 @@ export function MembersPanel({
                               </span>
                               {tm.groups.length > 0 && (
                                 <>
-                                  <span className="mx-1.5 text-sl-subtle" aria-hidden="true">
+                                  <span className="mx-1 text-sl-subtle" aria-hidden="true">
                                     /
                                   </span>
                                   <span className="text-sl-muted">{tm.groups.join(', ')}</span>
                                 </>
+                              )}
+                              {tm.teamStatus !== 'ARCHIVED' && (
+                                <button
+                                  type="button"
+                                  disabled={istBusy}
+                                  onClick={() => {
+                                    setEntfernenZiel({
+                                      kind: 'team',
+                                      mitglied: m,
+                                      teamId: tm.teamId,
+                                      teamName: tm.teamName,
+                                    });
+                                    setZuweisungMitglied(null);
+                                  }}
+                                  title={tText(
+                                    locale,
+                                    `Aus Team "${tm.teamName}" entfernen`,
+                                    `Remove from "${tm.teamName}"`
+                                  )}
+                                  aria-label={tText(
+                                    locale,
+                                    `${m.user.vollerName} aus Team ${tm.teamName} entfernen`,
+                                    `Remove ${m.user.vollerName} from ${tm.teamName}`
+                                  )}
+                                  className="ml-1 rounded p-0.5 text-sl-subtle hover:text-sl-danger-text transition-colors disabled:opacity-40"
+                                >
+                                  <X className="h-3 w-3" aria-hidden="true" />
+                                </button>
                               )}
                             </div>
                           ))}
@@ -648,15 +797,46 @@ export function MembersPanel({
                     </td>
 
                     <td className="px-4 py-3 align-top text-right">
-                      <button
-                        type="button"
-                        onClick={() => oeffneTeamZuweisung(m)}
-                        disabled={aktiveTeams.length === 0}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-sl-border px-2.5 py-1.5 text-xs font-medium text-sl-primary hover:bg-sl-elevated disabled:opacity-40 transition-colors whitespace-nowrap"
-                      >
-                        <UserPlus className="h-3.5 w-3.5 text-sl-muted" aria-hidden="true" />
-                        <span>{tText(locale, 'Team zuweisen', 'Assign Team')}</span>
-                      </button>
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEntfernenZiel(null);
+                            oeffneTeamZuweisung(m);
+                          }}
+                          disabled={aktiveTeams.length === 0 || istBusy}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-sl-border px-2.5 py-1.5 text-xs font-medium text-sl-primary hover:bg-sl-elevated disabled:opacity-40 transition-colors whitespace-nowrap"
+                        >
+                          <UserPlus className="h-3.5 w-3.5 text-sl-muted" aria-hidden="true" />
+                          <span>{tText(locale, 'Team zuweisen', 'Assign Team')}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={m.istLetzterAktiverClubAdmin || istBusy}
+                          onClick={() => {
+                            setZuweisungMitglied(null);
+                            setEntfernenZiel({ kind: 'club', mitglied: m });
+                          }}
+                          title={
+                            m.istLetzterAktiverClubAdmin
+                              ? tText(
+                                  locale,
+                                  'Letzter aktiver Vereinsadmin kann nicht entfernt werden',
+                                  'Last active club admin cannot be removed'
+                                )
+                              : tText(
+                                  locale,
+                                  'Mitgliedschaft aus Verein entfernen (Benutzerkonto bleibt erhalten)',
+                                  'Remove from club (user account stays intact)'
+                                )
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-sl-border px-2.5 py-1.5 text-xs font-medium text-sl-danger-text hover:border-sl-danger/60 disabled:opacity-40 transition-colors whitespace-nowrap"
+                        >
+                          <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{tText(locale, 'Entfernen', 'Remove')}</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );

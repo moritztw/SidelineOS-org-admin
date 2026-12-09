@@ -1,4 +1,5 @@
 import type {
+  BenutzerAccountStatus,
   BenutzerKonto,
   ClubKontext,
   ClubMitgliedschaft,
@@ -8,7 +9,8 @@ import type {
   MitgliedschaftStatus,
   NotificationDispatchErgebnis,
   PluginNotificationChannelInfo,
-  ScopeTyp,
+  ProfilSichtbarkeit,
+  RegistrierungsModus,
   TeamKontext,
   TeamMitgliedschaft,
   TeamRolle,
@@ -48,6 +50,26 @@ export interface ClubMitgliederAntwortDTO {
   aktiverClubAdminAnzahl: number;
   members: ClubMitgliedMitTeamsDTO[];
   teams: TeamKontext[];
+  unterstuetztDirekteEntfernung: boolean;
+}
+
+export interface TeamMitgliedEintragDTO {
+  id: string;
+  userUuid: string;
+  teamId: string;
+  rolle: TeamRolle;
+  groups: string[];
+  status: MitgliedschaftStatus;
+  beigetretenAm: string;
+  user: Pick<BenutzerKonto, 'uuid' | 'benutzername' | 'vollerName' | 'email'>;
+}
+
+export interface TeamMitgliederAntwortDTO {
+  clubId: string;
+  istClubAdmin: boolean;
+  teams: TeamKontext[];
+  membersByTeam: Record<string, TeamMitgliedEintragDTO[]>;
+  unterstuetztDirekteEntfernung: boolean;
 }
 
 export interface GruppenVorlageDTO {
@@ -81,7 +103,7 @@ export interface ClubModulEintragDTO {
   name: string;
   kurzbeschreibung: string;
   version: string;
-  scopes: Array<'club' | 'team' | 'global'>;
+  scopes: Array<'user' | 'club' | 'team' | 'global'>;
   clubAktiv: boolean;
   teamAktivMap: Record<string, boolean>;
   quelle: 'core' | 'runtime-discovery' | 'plugin-settings';
@@ -111,12 +133,39 @@ export interface SystemClubsAntwortDTO {
   clubs: SystemClubMetadatenDTO[];
 }
 
-export interface SystemBenutzerAuswahlDTO {
+export interface SystemBenutzerEintragDTO {
   uuid: string;
   benutzername: string;
   vollerName: string;
   email: string;
   istSysadmin: boolean;
+  accountStatus: BenutzerAccountStatus;
+  profileVisibility: ProfilSichtbarkeit;
+  erstelltAm: string;
+  istEigenesKonto: boolean;
+  istLetzterAktiverSysadmin: boolean;
+}
+
+export type SystemBenutzerAuswahlDTO = Pick<
+  SystemBenutzerEintragDTO,
+  'uuid' | 'benutzername' | 'vollerName' | 'email' | 'istSysadmin'
+>;
+
+export interface SystemBenutzerAntwortDTO {
+  users: SystemBenutzerEintragDTO[];
+  aktiverSysadminAnzahl: number;
+  registrationMode: RegistrierungsModus;
+}
+
+export interface SystemRegistrierungsModusAntwortDTO {
+  mode: RegistrierungsModus;
+}
+
+export interface SystemPasswordResetAntwortDTO {
+  userUuid: string;
+  token: string;
+  gueltigBis: string;
+  resetEndpoint: string;
 }
 
 export interface SystemClubErstellenAntwortDTO {
@@ -207,8 +256,16 @@ export function istGueltigerMitgliedschaftStatus(wert: unknown): wert is Mitglie
   return wert === 'ACTIVE' || wert === 'PENDING' || wert === 'SUSPENDED';
 }
 
-export function istGueltigerScopeTyp(wert: unknown): wert is ScopeTyp {
+export function istGueltigerScopeTyp(wert: unknown): wert is 'club' | 'team' {
   return wert === 'club' || wert === 'team';
+}
+
+export function istGueltigerRegistrierungsModus(wert: unknown): wert is RegistrierungsModus {
+  return wert === 'open' || wert === 'invite_only' || wert === 'closed';
+}
+
+export function istGueltigerAccountStatus(wert: unknown): wert is 'ACTIVE' | 'SUSPENDED' {
+  return wert === 'ACTIVE' || wert === 'SUSPENDED';
 }
 
 export function bereinigeGruppen(eingabe: unknown): string[] {

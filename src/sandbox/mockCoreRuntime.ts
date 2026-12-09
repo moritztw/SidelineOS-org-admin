@@ -11,6 +11,7 @@ import type {
   PluginDbScope,
   PluginPermission,
   PrivilegiertePluginPermission,
+  RegistrierungsModus,
   ScopeTyp,
   TeamKontext,
   TeamMitgliedschaft,
@@ -37,8 +38,10 @@ export const SANDBOX_PERSONAS: readonly SandboxPersona[] = [
     userUuid: 'u_tobias',
     labelDe: 'Vereinsadmin',
     labelEn: 'Club Admin',
-    hinweisDe: 'Tobias Weber · CLUB_ADMIN (Vollzugriff auf Teams, Mitglieder, Einladungen & Module)',
-    hinweisEn: 'Tobias Weber · CLUB_ADMIN (Full access to teams, members, invites & modules)',
+    hinweisDe:
+      'Tobias Weber · CLUB_ADMIN (Vollzugriff auf Teams, Vereins- & Teammitglieder, Einladungen & Module)',
+    hinweisEn:
+      'Tobias Weber · CLUB_ADMIN (Full access to teams, club & team members, invites & modules)',
   },
   {
     id: 'team-admin',
@@ -53,8 +56,10 @@ export const SANDBOX_PERSONAS: readonly SandboxPersona[] = [
     userUuid: 'u_moritz',
     labelDe: 'Sysadmin',
     labelEn: 'Sysadmin',
-    hinweisDe: 'Moritz Wagner · Sysadmin (Mandanten-Metadaten, kein Zugriff auf Vereinsinhalte)',
-    hinweisEn: 'Moritz Wagner · Sysadmin (Tenant metadata only, no access to club contents)',
+    hinweisDe:
+      'Moritz Wagner · Sysadmin (Mandanten-Metadaten, Registrierungsmodus & globale Benutzerkonten)',
+    hinweisEn:
+      'Moritz Wagner · Sysadmin (Tenant metadata, registration mode & global user accounts)',
   },
 ];
 
@@ -63,21 +68,23 @@ interface InstalledAppPluginSeed {
   name: string;
   kurzbeschreibung: string;
   version: string;
-  scopes: Array<'club' | 'team' | 'global'>;
+  scopes: Array<'user' | 'club' | 'team' | 'global'>;
 }
 
 const DEMO_APP_PLUGINS: readonly InstalledAppPluginSeed[] = [
   {
     pluginId: 'video-analysis',
     name: 'Videoanalyse',
-    kurzbeschreibung: 'Film Room, 25-fps-Telestration, Hudl-Breakdown, Sync-Editor und Smart Playlists.',
+    kurzbeschreibung:
+      'Film Room, 25-fps-Telestration, Hudl-Breakdown, Sync-Editor und Smart Playlists.',
     version: '2.0.0',
     scopes: ['team', 'club'],
   },
   {
     pluginId: 'attendance',
     name: 'Anwesenheit & Kalender',
-    kurzbeschreibung: 'Teamkalender, zielgruppengenaue Einladungen über flexible Gruppen, Check-In und Statistiken.',
+    kurzbeschreibung:
+      'Teamkalender, zielgruppengenaue Einladungen über flexible Gruppen, Check-In und Statistiken.',
     version: '2.0.0',
     scopes: ['team'],
   },
@@ -86,9 +93,15 @@ const DEMO_APP_PLUGINS: readonly InstalledAppPluginSeed[] = [
     name: 'Playbook Studio',
     kurzbeschreibung: 'Spielzüge, Formationen, Installationspläne und interaktive Quizze.',
     version: '1.4.2',
-    scopes: ['team'],
+    scopes: ['user', 'team'],
   },
 ];
+
+function erstelleStatusFehler(status: number, message: string): Error & { status: number } {
+  const err = new Error(message) as Error & { status: number };
+  err.status = status;
+  return err;
+}
 
 export class MockSidelineCoreRuntime {
   clubs: ClubKontext[] = [];
@@ -97,6 +110,7 @@ export class MockSidelineCoreRuntime {
   clubMemberships: ClubMitgliedschaft[] = [];
   teamMemberships: TeamMitgliedschaft[] = [];
   invitations: EinladungEintrag[] = [];
+  registrationMode: RegistrierungsModus = 'invite_only';
   groupTemplates: Array<{
     id: string;
     club_id: string;
@@ -111,6 +125,7 @@ export class MockSidelineCoreRuntime {
   }
 
   reset(): void {
+    this.registrationMode = 'invite_only';
     this.clubs = [
       {
         id: 'club_monarchs',
@@ -196,6 +211,8 @@ export class MockSidelineCoreRuntime {
         vollerName: 'Moritz Wagner',
         email: 'moritz@sidelineos.org',
         istSysadmin: true,
+        accountStatus: 'ACTIVE',
+        profileVisibility: 'private',
         preferredLocale: 'de',
         metadata: {},
         erstelltAm: '2025-08-01T08:00:00.000Z',
@@ -206,6 +223,8 @@ export class MockSidelineCoreRuntime {
         vollerName: 'Tobias Weber',
         email: 'tobias@monarchs-football.de',
         istSysadmin: false,
+        accountStatus: 'ACTIVE',
+        profileVisibility: 'authenticated',
         preferredLocale: 'de',
         metadata: {},
         erstelltAm: '2025-09-01T09:10:00.000Z',
@@ -216,6 +235,8 @@ export class MockSidelineCoreRuntime {
         vollerName: 'Hannah Richter',
         email: 'hannah@monarchs-football.de',
         istSysadmin: false,
+        accountStatus: 'ACTIVE',
+        profileVisibility: 'authenticated',
         preferredLocale: 'de',
         metadata: {},
         erstelltAm: '2025-09-04T15:20:00.000Z',
@@ -226,6 +247,8 @@ export class MockSidelineCoreRuntime {
         vollerName: 'Lukas Meyer',
         email: 'lukas@monarchs-football.de',
         istSysadmin: false,
+        accountStatus: 'ACTIVE',
+        profileVisibility: 'public',
         preferredLocale: 'de',
         metadata: {},
         erstelltAm: '2025-09-12T18:00:00.000Z',
@@ -236,6 +259,8 @@ export class MockSidelineCoreRuntime {
         vollerName: 'Sara Klein',
         email: 'sara@monarchs-football.de',
         istSysadmin: false,
+        accountStatus: 'ACTIVE',
+        profileVisibility: 'private',
         preferredLocale: 'de',
         metadata: {},
         erstelltAm: '2026-01-22T12:15:00.000Z',
@@ -246,9 +271,23 @@ export class MockSidelineCoreRuntime {
         vollerName: 'Jan Hofmann',
         email: 'jan@sparta-nord.de',
         istSysadmin: false,
+        accountStatus: 'ACTIVE',
+        profileVisibility: 'authenticated',
         preferredLocale: 'de',
         metadata: {},
         erstelltAm: '2026-01-18T11:35:00.000Z',
+      },
+      {
+        uuid: 'u_kai',
+        benutzername: 'kai.neumann',
+        vollerName: 'Kai Neumann',
+        email: 'kai@example.org',
+        istSysadmin: false,
+        accountStatus: 'SUSPENDED',
+        profileVisibility: 'private',
+        preferredLocale: 'de',
+        metadata: {},
+        erstelltAm: '2026-02-02T16:40:00.000Z',
       },
     ];
 
@@ -512,8 +551,7 @@ export class MockSidelineCoreRuntime {
 
     const coreAdmin: PluginCoreAdminScope = {
       org: {
-        listClubs: async () =>
-          user.istSysadmin ? [...this.clubs] : club ? [club] : [],
+        listClubs: async () => (user.istSysadmin ? [...this.clubs] : club ? [club] : []),
         createClub: async (input) => {
           const created: ClubKontext = {
             id: `club_${Date.now().toString(36)}`,
@@ -601,6 +639,19 @@ export class MockSidelineCoreRuntime {
           this.clubMemberships.push(created);
           return created;
         },
+        removeClubMembership: async (clubId, userUuid) => {
+          const before = this.clubMemberships.length;
+          this.clubMemberships = this.clubMemberships.filter(
+            (m) => !(m.clubId === clubId && m.userUuid === userUuid)
+          );
+          const clubTeamIds = new Set(
+            this.teams.filter((t) => t.clubId === clubId).map((t) => t.id)
+          );
+          this.teamMemberships = this.teamMemberships.filter(
+            (tm) => !(tm.userUuid === userUuid && clubTeamIds.has(tm.teamId))
+          );
+          return this.clubMemberships.length < before;
+        },
         listTeamMembers: async (teamId) =>
           this.teamMemberships
             .filter((m) => m.teamId === teamId)
@@ -630,6 +681,13 @@ export class MockSidelineCoreRuntime {
           this.teamMemberships.push(created);
           return created;
         },
+        removeTeamMembership: async (teamId, userUuid) => {
+          const before = this.teamMemberships.length;
+          this.teamMemberships = this.teamMemberships.filter(
+            (m) => !(m.teamId === teamId && m.userUuid === userUuid)
+          );
+          return this.teamMemberships.length < before;
+        },
         createInvitation: async (input) => {
           const id = `inv_${Date.now().toString(36)}`;
           const token = `${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 8)}`;
@@ -656,6 +714,40 @@ export class MockSidelineCoreRuntime {
           inv.aktiv = false;
           return true;
         },
+        // Spiegelt SidelineOS-Core #28 (VerfuegbaresFachModulInfo ohne enabledGlobally)
+        listAvailableModules: async () =>
+          DEMO_APP_PLUGINS.map((p) => ({
+            pluginId: p.pluginId,
+            version: p.version,
+            manifest: {
+              id: p.pluginId,
+              name: p.name,
+              kurzbeschreibung: p.kurzbeschreibung,
+              version: p.version,
+              sdkVersion: '2.0',
+              minCoreVersion: '0.2.0',
+              icon: 'layers',
+              permissions: [],
+              navigation: {
+                surface: 'app',
+                scopes: p.scopes,
+              },
+            },
+          })),
+        listScopeModules: async (scopeTyp: ScopeTyp, scopeId: string) =>
+          Array.from(this.scopeModules.get(`${scopeTyp}:${scopeId}`) ?? []),
+        setScopeModuleEnabled: async (
+          scopeTyp: ScopeTyp,
+          scopeId: string,
+          pluginId: string,
+          enabled: boolean
+        ) => {
+          const key = `${scopeTyp}:${scopeId}`;
+          const set = this.scopeModules.get(key) ?? new Set<string>();
+          if (enabled) set.add(pluginId);
+          else set.delete(pluginId);
+          this.scopeModules.set(key, set);
+        },
       },
       ...(user.istSysadmin
         ? {
@@ -669,6 +761,8 @@ export class MockSidelineCoreRuntime {
                   vollerName: input.vollerName,
                   email: input.email,
                   istSysadmin: Boolean(input.istSysadmin),
+                  accountStatus: 'ACTIVE',
+                  profileVisibility: 'private',
                   preferredLocale: 'de',
                   metadata: input.metadata ?? {},
                   erstelltAm: new Date().toISOString(),
@@ -679,54 +773,64 @@ export class MockSidelineCoreRuntime {
               updateUser: async (uuid, patch) => {
                 const u = this.users.find((x) => x.uuid === uuid);
                 if (!u) return null;
+                const aktiveSysadmins = this.users.filter(
+                  (x) => x.istSysadmin && (x.accountStatus ?? 'ACTIVE') === 'ACTIVE'
+                );
+                const istAktivSys = u.istSysadmin && (u.accountStatus ?? 'ACTIVE') === 'ACTIVE';
+                const bleibtAktivSys =
+                  (patch.istSysadmin ?? u.istSysadmin) &&
+                  (patch.accountStatus ?? u.accountStatus ?? 'ACTIVE') === 'ACTIVE';
+                if (istAktivSys && !bleibtAktivSys && aktiveSysadmins.length <= 1) {
+                  throw erstelleStatusFehler(
+                    409,
+                    'Der letzte aktive Sysadmin kann nicht gesperrt oder herabgestuft werden.'
+                  );
+                }
                 Object.assign(u, patch);
                 return u;
               },
-            },
-          }
-        : {}),
-      ...(clubRolle === 'CLUB_ADMIN' || user.istSysadmin
-        ? {
-            plugins: {
-              listInstalled: async () =>
-                DEMO_APP_PLUGINS.map((p) => ({
-                  pluginId: p.pluginId,
-                  version: p.version,
-                  enabledGlobally: true,
-                  approvedCapabilities: [],
-                  manifest: {
-                    id: p.pluginId,
-                    name: p.name,
-                    kurzbeschreibung: p.kurzbeschreibung,
-                    version: p.version,
-                    sdkVersion: '2.0',
-                    minCoreVersion: '0.2.0',
-                    icon: 'layers',
-                    permissions: [],
-                    navigation: {
-                      surface: 'app',
-                      scopes: p.scopes,
-                    },
-                  },
-                })),
-              setEnabledGlobally: async () => true,
-              setScopeModuleEnabled: async (
-                scopeTyp: ScopeTyp,
-                scopeId: string,
-                pluginId: string,
-                enabled: boolean
-              ) => {
-                const key = `${scopeTyp}:${scopeId}`;
-                const set = this.scopeModules.get(key) ?? new Set<string>();
-                if (enabled) set.add(pluginId);
-                else set.delete(pluginId);
-                this.scopeModules.set(key, set);
+              createPasswordResetToken: async (uuid, expiresInHours = 24) => {
+                const u = this.users.find((x) => x.uuid === uuid);
+                if (!u) {
+                  throw erstelleStatusFehler(404, 'Benutzerkonto nicht gefunden.');
+                }
+                const stunden = Math.min(168, Math.max(1, Math.floor(expiresInHours)));
+                const token = `sl_rst_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 12)}`;
+                const gueltigBis = new Date(Date.now() + stunden * 3600 * 1000).toISOString();
+                return { token, gueltigBis };
               },
-              listScopeModules: async (scopeTyp: ScopeTyp, scopeId: string) =>
-                Array.from(this.scopeModules.get(`${scopeTyp}:${scopeId}`) ?? []),
-              installArchiveBuffer: async () => ({ pluginId: 'demo', version: '1.0.0' }),
-              installArchiveUrl: async () => ({ pluginId: 'demo', version: '1.0.0' }),
-              uninstall: async () => true,
+              deleteUser: async (uuid) => {
+                if (uuid === user.uuid) {
+                  throw erstelleStatusFehler(
+                    409,
+                    'Das eigene aktive Konto kann nicht gelöscht werden.'
+                  );
+                }
+                const target = this.users.find((x) => x.uuid === uuid);
+                if (!target) return false;
+                const aktiveSysadmins = this.users.filter(
+                  (x) => x.istSysadmin && (x.accountStatus ?? 'ACTIVE') === 'ACTIVE'
+                );
+                if (
+                  target.istSysadmin &&
+                  (target.accountStatus ?? 'ACTIVE') === 'ACTIVE' &&
+                  aktiveSysadmins.length <= 1
+                ) {
+                  throw erstelleStatusFehler(
+                    409,
+                    'Der letzte aktive Sysadmin kann nicht gelöscht werden.'
+                  );
+                }
+                this.users = this.users.filter((x) => x.uuid !== uuid);
+                this.clubMemberships = this.clubMemberships.filter((m) => m.userUuid !== uuid);
+                this.teamMemberships = this.teamMemberships.filter((m) => m.userUuid !== uuid);
+                return true;
+              },
+              getRegistrationMode: async () => this.registrationMode,
+              setRegistrationMode: async (mode) => {
+                this.registrationMode = mode;
+                return this.registrationMode;
+              },
             },
           }
         : {}),

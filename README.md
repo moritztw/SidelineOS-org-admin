@@ -1,16 +1,17 @@
 # SidelineOS-org-admin
 
-Offizielles SidelineOS System-Plugin (`org-admin`) für **@sidelineos/plugin-sdk v2.0** (`minCoreVersion: 0.2.0`).
+Offizielles SidelineOS System-Plugin (`org-admin`, v1.1.0) für **@sidelineos/plugin-sdk v2.0** (`minCoreVersion: 0.2.0`).
 
-Stellt die vollständige Verwaltung von **Vereinen (Clubs), Teams, Team-Archivierung (Lesemodus), zentraler Vereins-Mitgliederliste, Rollen, sportartagnostischen Gruppen/Tags, Einladungslinks und Vereinsmodulen** bereit (abgedeckte Core-Issues: `#23`, `#24`, `#25`, `#26`).
+Stellt die vollständige Organisations- und Benutzerverwaltung für SidelineOS bereit: **Vereine (Clubs), Teams, Team-Archivierung (Lesemodus), zentrale Vereins- und Teammitgliederverwaltung inkl. Mitgliedschaftsentfernung, Rollen, sportartagnostische Gruppen/Tags, Einladungslinks, Vereins-/Teammodule sowie globale Benutzerkonten & Registrierungsmodus für Sysadmins** (abgedeckte Core-Issues: `#23`, `#24`, `#25`, `#26`, `#28`, `#31`, org-admin `#1`, `#2`).
 
 ## Sicherheits- & Architekturprinzipien
 
-- **Kein direkter SQL-Zugriff auf `core.*`:** Alle Mutationen erfolgen ausschließlich über die typisierten Core-Scopes `ctx.coreAdmin.org` und `ctx.coreAdmin.users`.
-- **Isoliertes Plugin-Schema (`plugin_org_admin`):** Optionale Vereins-Gruppenvorlagen (`group_templates`) und Modul-Einstellungen (`club_module_settings`) liegen isoliert im eigenen Schema.
-- **Strikte `TEAM_ADMIN`-Isolierung:** Ein `TEAM_ADMIN` darf ausschließlich Teams innerhalb seines eigenen Vereins bearbeiten oder einladen, für die er `effektiveTeamRolle === 'TEAM_ADMIN'` besitzt.
-- **Lockout-Schutz:** Der letzte aktive `CLUB_ADMIN` eines Vereins kann niemals herabgestuft oder gesperrt werden (`HTTP 409`).
+- **Kein direkter SQL-Zugriff auf `core.*` & keine entfernten Core-Notfallrouten:** Alle Mutationen erfolgen ausschließlich über die typisierten Core-SDK-Scopes `ctx.coreAdmin.org` (`core:org-manage`) und `ctx.coreAdmin.users` (`core:users-manage`).
+- **Autarke Benutzerkonten (`Issue #2`):** Vereinsadmins entfernen ausschließlich Vereinsmitgliedschaften (`DELETE /members/:userUuid`), Team-Admins ausschließlich Teammitgliedschaften (`DELETE /teams/:teamId/members/:userUuid`) — persönliche Benutzerkonten und Workspaces bleiben unberührt. Kontosperrung, Passwort-Reset-Tokens und DSGVO-Löschung liegen ausschließlich im Sysadmin-Panel `system-users`.
+- **Strikte `TEAM_ADMIN`-Isolierung:** Ein `TEAM_ADMIN` darf ausschließlich Teams innerhalb seines eigenen Vereins einsehen, bearbeiten, einladen oder Mitglieder entfernen, für die er `effektiveTeamRolle === 'TEAM_ADMIN'` besitzt.
+- **Lockout-Schutz (`HTTP 409`):** Weder der letzte aktive `CLUB_ADMIN` eines Vereins noch der letzte aktive `Sysadmin` kann herabgestuft, gesperrt oder gelöscht werden; Selbstsperre und Selbstlöschung sind blockiert.
 - **Strikte Mandantentrennung für Sysadmins (`#23`):** Das Panel `system-clubs` liefert ausschließlich Vereins-Metadaten (Name, Slug, Team-Anzahl, Speicherpool) — keinerlei Vereinsinhalte.
+- **Isoliertes Plugin-Schema (`plugin_org_admin`):** Vereins-Gruppenvorlagen (`group_templates`) und Modul-Einstellungen (`club_module_settings`) liegen isoliert im eigenen Schema.
 
 ## Verzeichnisstruktur
 
@@ -19,23 +20,25 @@ SidelineOS-org-admin/
 ├── package.json
 ├── plugin.json
 ├── scripts/
-│   ├── build-plugin.mjs      # Erzeugt dist/client.js & dist/server.js
-│   └── pack.mjs              # Erzeugt USTAR-konformes build-release/org-admin.tar.gz
+│   ├── build-plugin.mjs        # Erzeugt dist/client.js & dist/server.js
+│   └── pack.mjs                # Erzeugt USTAR-konformes build-release/org-admin.tar.gz
 ├── src/
 │   ├── manifest.ts
 │   ├── sdk.d.ts
 │   ├── shared/contracts.ts
 │   ├── backend/
-│   │   ├── index.ts          # definiereBackendPlugin(...)
-│   │   ├── migrations.ts     # plugin_org_admin.group_templates & club_module_settings
-│   │   └── handlers.ts       # Club- & System-Scope-Routen
+│   │   ├── index.ts            # definiereBackendPlugin(...)
+│   │   ├── migrations.ts       # plugin_org_admin.group_templates & club_module_settings
+│   │   └── handlers.ts         # Club- & System-Scope-Routen
 │   └── frontend/
-│       ├── index.ts / .tsx   # definierePlugin({ manifest, SettingsPanel })
-│       ├── TeamsPanel.tsx    # Team CRUD, Akzentfarbe, Archivieren/Reaktivieren (#23, #25)
-│       ├── MembersPanel.tsx  # Zentrale Mitgliederliste & Team-/Gruppen-Zuweisung (#26)
-│       ├── InvitesPanel.tsx  # Club- & Team-Einladungslinks + SMTP-Benachrichtigung (#26)
-│       ├── ModulesPanel.tsx  # Modul-Freigaben pro Verein & Team
-│       └── SystemClubsPanel.tsx # Mandanten-Onboarding durch Sysadmin (#23)
+│       ├── index.ts / .tsx     # definierePlugin({ manifest, SettingsPanel })
+│       ├── TeamsPanel.tsx      # Team CRUD, Akzentfarbe, Archivieren/Reaktivieren (#23, #25)
+│       ├── MembersPanel.tsx    # Zentrale Vereinsmitglieder, Team-Zuweisung & Entfernung (#26, #2)
+│       ├── TeamMembersPanel.tsx # Team-Kader-Verwaltung für TEAM_ADMIN & CLUB_ADMIN (#2)
+│       ├── InvitesPanel.tsx    # Club- & Team-Einladungslinks + SMTP-Benachrichtigung (#26)
+│       ├── ModulesPanel.tsx    # Modul-Freigaben pro Verein & Team (#28)
+│       ├── SystemClubsPanel.tsx # Mandanten-Onboarding durch Sysadmin (#23)
+│       └── SystemUsersPanel.tsx # Registrierungsmodus & globale Benutzerverwaltung (#31)
 └── tests/
     └── orgAdmin.test.ts
 ```

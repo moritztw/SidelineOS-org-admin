@@ -8,7 +8,9 @@ import type {
 import {
   STANDARD_GRUPPEN_VORLAGEN,
   bereinigeGruppen,
+  istGueltigerAccountStatus,
   istGueltigerMitgliedschaftStatus,
+  istGueltigerRegistrierungsModus,
   istGueltigerScopeTyp,
   istGueltigerSlug,
   istGueltigeHexFarbe,
@@ -19,7 +21,9 @@ import {
   type ClubMitgliedMitTeamsDTO,
   type ClubModulEintragDTO,
   type GruppenVorlageDTO,
+  type SystemBenutzerEintragDTO,
   type SystemClubMetadatenDTO,
+  type TeamMitgliedEintragDTO,
   type TeamUebersichtEintrag,
 } from '../shared/contracts.ts';
 
@@ -151,13 +155,15 @@ interface GroupTemplateRow {
   created_at: string;
 }
 
-interface ClubModuleSettingRow {
-  club_id: string;
-  scope_typ: string;
-  scope_id: string;
-  plugin_id: string;
-  enabled: boolean | number;
-  updated_at: string;
+function istAktiverSysadminKonto(user: {
+  istSysadmin: boolean;
+  accountStatus?: string;
+}): boolean {
+  return (
+    user.istSysadmin &&
+    user.accountStatus !== 'SUSPENDED' &&
+    user.accountStatus !== 'DELETED'
+  );
 }
 
 async function handleSystemScope(
@@ -169,6 +175,246 @@ async function handleSystemScope(
     return fehler(403, 'Sysadmin-Berechtigung erforderlich.', 'SYSADMIN_REQUIRED');
   }
 
+  const method = req.method.toUpperCase();
+
+  // ==========================================================================
+  // A. Globaler Registrierungsmodus & Benutzerverwaltung (`core:users-manage`)
+  // ==========================================================================
+
+  if (pfad === '/registration-mode' || pfad === '/users' || pfad.startsWith('/users/')) {
+    if (!ctx.hasApprovedCapability('core:users-manage') || !ctx.coreAdmin?.users) {
+      return fehler(
+        403,
+        'Privilegierte Capability "core:users-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_MISSING'
+      );
+    }
+
+    const usersApi = ctx.coreAdmin.users;
+
+    // GET /system/registration-mode
+    if (method === 'GET' && pfad === '/registration-mode') {
+      const mode = await usersApi.getRegistrationMode();
+      return json(200, { mode });
+    }
+
+    // PUT /system/registration-mode
+    if (method === 'PUT' && pfad === '/registration-mode') {
+      const body = leseObjektBody(req.body);
+      if (!istGueltigerRegistrierungsModus(body.mode)) {
+        return fehler(
+          400,
+          'Ungültiger Registrierungsmodus. Erlaubt: invite_only, open oder closed.',
+          'INVALID_REGISTRATION_MODE'
+        );
+      }
+      const mode = await usersApi.setRegistrationMode(body.mode);
+      return json(200, { mode });
+    }
+
+    // GET /system/users — Vollständige Benutzerübersicht für Sysadmins (#31)
+    if (method === 'GET' && pfad === '/users') {
+      const [alleBenutzer, registrationMode] = await Promise.all([
+        usersApi.listUsers(),
+        usersApi.getRegistrationMode(),
+      ]);
+      const aktiverSysadminAnzahl = alleBenutzer.filter(istAktiverSysadminKonto).length;
+
+      const users: SystemBenutzerEintragDTO[] = alleBenutzer.map((u) => {
+        const accountStatus = u.accountStatus ?? 'ACTIVE';
+        const istAktivSys = istAktiverSysadminKonto({
+          istSysadmin: u.istSysadmin,
+          accountStatus,
+        });
+        return {
+          uuid: u.uuid,
+          benutzername: u.benutzername,
+          vollerName: u.vollerName,
+          email: u.email,
+          istSysadmin: u.istSysadmin,
+          accountStatus,
+          profileVisibility: u.profileVisibility ?? 'private',
+          erstelltAm: u.erstelltAm,
+          istEigenesKonto: u.uuid === ctx.user.uuid,
+          istLetzterAktiverSysadmin: istAktivSys && aktiverSysadminAnzahl <= 1,
+        };
+      });
+
+      return json(200, {
+        users,
+        aktiverSysadminAnzahl,
+        registrationMode,
+      });
+    }
+
+    // POST /system/users/:userUuid/password-reset
+    const resetMatch = pfad.match(/^\/users\/([^/]+)\/password-reset$/);
+    if (method === 'POST' && resetMatch) {
+      const userUuid = decodeURIComponent(resetMatch[1]);
+      const ziel = await usersApi.findUser(userUuid);
+      if (!ziel) {
+        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+      }
+
+      const body = leseObjektBody(req.body);
+      let expiresInHours = 24;
+      if (body.expiresInHours !== undefined) {
+        if (
+          typeof body.expiresInHours !== 'number' ||
+          !Number.isFinite(body.expiresInHours) ||
+          body.expiresInHours < 1 ||
+          body.expiresInHours > 168
+        ) {
+          return fehler(
+            400,
+            'Gültigkeitsdauer (expiresInHours) muss zwischen 1 und 168 Stunden liegen.',
+            'INVALID_EXPIRY'
+          );
+        }
+        expiresInHours = Math.floor(body.expiresInHours);
+      }
+
+      const ergebnis = await usersApi.createPasswordResetToken(userUuid, expiresInHours);
+      return json(201, {
+        userUuid,
+        token: ergebnis.token,
+        gueltigBis: ergebnis.gueltigBis,
+        resetEndpoint: '/api/v2/auth/reset-password',
+      });
+    }
+
+    // PATCH /system/users/:userUuid — Konto sperren/reaktivieren, Sysadmin-Status oder Stammdaten ändern
+    const patchUserMatch = pfad.match(/^\/users\/([^/]+)$/);
+    if (method === 'PATCH' && patchUserMatch) {
+      const userUuid = decodeURIComponent(patchUserMatch[1]);
+      const ziel = await usersApi.findUser(userUuid);
+      if (!ziel) {
+        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+      }
+
+      const body = leseObjektBody(req.body);
+      const patch: {
+        vollerName?: string;
+        email?: string;
+        istSysadmin?: boolean;
+        accountStatus?: 'ACTIVE' | 'SUSPENDED';
+        metadata?: Record<string, unknown>;
+      } = {};
+
+      if (body.vollerName !== undefined) {
+        const vollerName = typeof body.vollerName === 'string' ? body.vollerName.trim() : '';
+        if (vollerName.length < 2 || vollerName.length > 80) {
+          return fehler(400, 'Voller Name muss zwischen 2 und 80 Zeichen lang sein.');
+        }
+        patch.vollerName = vollerName;
+      }
+
+      if (body.email !== undefined) {
+        const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          return fehler(400, 'Bitte eine gültige E-Mail-Adresse angeben.');
+        }
+        patch.email = email;
+      }
+
+      if (body.istSysadmin !== undefined) {
+        if (typeof body.istSysadmin !== 'boolean') {
+          return fehler(400, 'istSysadmin muss ein Wahrheitswert (boolean) sein.');
+        }
+        patch.istSysadmin = body.istSysadmin;
+      }
+
+      if (body.accountStatus !== undefined) {
+        if (!istGueltigerAccountStatus(body.accountStatus)) {
+          return fehler(400, 'accountStatus muss "ACTIVE" oder "SUSPENDED" sein.');
+        }
+        patch.accountStatus = body.accountStatus;
+      }
+
+      if (
+        body.metadata !== undefined &&
+        typeof body.metadata === 'object' &&
+        body.metadata !== null &&
+        !Array.isArray(body.metadata)
+      ) {
+        patch.metadata = body.metadata as Record<string, unknown>;
+      }
+
+      if (Object.keys(patch).length === 0) {
+        return fehler(400, 'Keine gültigen Änderungen angegeben.');
+      }
+
+      if (userUuid === ctx.user.uuid && patch.accountStatus === 'SUSPENDED') {
+        return fehler(
+          409,
+          'Das eigene aktive Sysadmin-Konto kann nicht gesperrt werden.',
+          'SELF_SUSPEND_BLOCKED'
+        );
+      }
+
+      const alleBenutzer = await usersApi.listUsers();
+      const aktiverSysadminAnzahl = alleBenutzer.filter(istAktiverSysadminKonto).length;
+      const zielIstAktiverSysadmin = istAktiverSysadminKonto(ziel);
+      const bleibtAktiverSysadmin =
+        (patch.istSysadmin ?? ziel.istSysadmin) &&
+        (patch.accountStatus ?? ziel.accountStatus ?? 'ACTIVE') === 'ACTIVE';
+
+      if (zielIstAktiverSysadmin && !bleibtAktiverSysadmin && aktiverSysadminAnzahl <= 1) {
+        return fehler(
+          409,
+          'Der letzte aktive Sysadmin kann nicht gesperrt oder herabgestuft werden.',
+          'LAST_SYSADMIN_LOCKOUT'
+        );
+      }
+
+      const aktualisiert = await usersApi.updateUser(userUuid, patch);
+      if (!aktualisiert) {
+        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+      }
+      return json(200, { user: aktualisiert });
+    }
+
+    // DELETE /system/users/:userUuid — DSGVO-Löschung über Core-SDK
+    const deleteUserMatch = pfad.match(/^\/users\/([^/]+)$/);
+    if (method === 'DELETE' && deleteUserMatch) {
+      const userUuid = decodeURIComponent(deleteUserMatch[1]);
+      if (userUuid === ctx.user.uuid) {
+        return fehler(
+          409,
+          'Das eigene aktive Konto kann nicht über die Systemverwaltung gelöscht werden.',
+          'SELF_DELETE_BLOCKED'
+        );
+      }
+
+      const ziel = await usersApi.findUser(userUuid);
+      if (!ziel) {
+        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+      }
+
+      const alleBenutzer = await usersApi.listUsers();
+      const aktiverSysadminAnzahl = alleBenutzer.filter(istAktiverSysadminKonto).length;
+      if (istAktiverSysadminKonto(ziel) && aktiverSysadminAnzahl <= 1) {
+        return fehler(
+          409,
+          'Der letzte aktive Sysadmin kann nicht gelöscht werden.',
+          'LAST_SYSADMIN_LOCKOUT'
+        );
+      }
+
+      const geloescht = await usersApi.deleteUser(userUuid);
+      if (!geloescht) {
+        return fehler(404, 'Benutzerkonto konnte nicht gelöscht werden.', 'USER_NOT_FOUND');
+      }
+      return json(200, { ok: true, uuid: userUuid });
+    }
+
+    return fehler(404, `Unbekannter Benutzerverwaltungs-Endpunkt: ${method} ${pfad}`);
+  }
+
+  // ==========================================================================
+  // B. Vereins-Metadaten & Anlage (`core:org-manage`)
+  // ==========================================================================
+
   if (!ctx.hasApprovedCapability('core:org-manage') || !ctx.coreAdmin?.org) {
     return fehler(
       403,
@@ -178,7 +424,6 @@ async function handleSystemScope(
   }
 
   const org = ctx.coreAdmin.org;
-  const method = req.method.toUpperCase();
 
   // GET /system/clubs — Strikt Metadaten-only (#23)
   if (method === 'GET' && pfad === '/clubs') {
@@ -189,27 +434,6 @@ async function handleSystemScope(
       ergebnis.push(baueSystemClubMetadaten(club, teams));
     }
     return json(200, { clubs: ergebnis });
-  }
-
-  // GET /system/users — Minimale Benutzer-Auswahl für Erst-Admin-Zuweisung
-  if (method === 'GET' && pfad === '/users') {
-    if (!ctx.hasApprovedCapability('core:users-manage') || !ctx.coreAdmin.users) {
-      return fehler(
-        403,
-        'Privilegierte Capability "core:users-manage" ist nicht freigegeben.',
-        'CAPABILITY_MISSING'
-      );
-    }
-    const users = await ctx.coreAdmin.users.listUsers();
-    return json(200, {
-      users: users.map((u) => ({
-        uuid: u.uuid,
-        benutzername: u.benutzername,
-        vollerName: u.vollerName,
-        email: u.email,
-        istSysadmin: u.istSysadmin,
-      })),
-    });
   }
 
   // POST /system/clubs — Neuen Verein anlegen & optional ersten CLUB_ADMIN zuordnen (#23)
@@ -583,7 +807,12 @@ async function handleClubScope(
       return fehler(403, 'Nur Vereinsadmins dürfen die zentrale Vereins-Mitgliederliste einsehen.');
     }
 
-    const clubMembers = await org.listClubMembers(clubId);
+    const includeSuspended = parseBoolQuery(req.query.includeSuspended, false);
+    const alleClubMembers = await org.listClubMembers(clubId);
+    const clubMembers = includeSuspended
+      ? alleClubMembers
+      : alleClubMembers.filter((m) => m.status !== 'SUSPENDED');
+
     const teamMap = new Map<string, TeamKontext>();
     for (const t of rechte.alleTeams) {
       teamMap.set(t.id, t);
@@ -593,13 +822,14 @@ async function handleClubScope(
     for (const team of rechte.alleTeams) {
       const tmListe = await org.listTeamMembers(team.id);
       for (const tm of tmListe) {
+        if (!includeSuspended && tm.status === 'SUSPENDED') continue;
         const ziel = zuordnungenProUser.get(tm.userUuid) ?? [];
         ziel.push(teileTeamMitgliedschaft(tm, team));
         zuordnungenProUser.set(tm.userUuid, ziel);
       }
     }
 
-    const aktiveClubAdmins = clubMembers.filter(
+    const aktiveClubAdmins = alleClubMembers.filter(
       (m) => m.rolle === 'CLUB_ADMIN' && m.status === 'ACTIVE'
     );
     const aktiverClubAdminAnzahl = aktiveClubAdmins.length;
@@ -632,6 +862,7 @@ async function handleClubScope(
       aktiverClubAdminAnzahl,
       members,
       teams: Array.from(teamMap.values()),
+      unterstuetztDirekteEntfernung: Boolean(org.removeClubMembership),
     });
   }
 
@@ -687,6 +918,111 @@ async function handleClubScope(
       status: neuerStatus,
     });
     return json(200, { mitgliedschaft: gespeichert });
+  }
+
+  // DELETE /members/:userUuid — Mitgliedschaft aus Verein (+ Vereinsteams) entfernen; Benutzerkonto bleibt autark (#2)
+  if (method === 'DELETE' && memberRoleMatch) {
+    if (!rechte.istClubAdmin) {
+      return fehler(403, 'Nur Vereinsadmins dürfen Mitglieder aus dem Verein entfernen.');
+    }
+
+    const userUuid = decodeURIComponent(memberRoleMatch[1]);
+    const clubMembers = await org.listClubMembers(clubId);
+    const zielMitglied = clubMembers.find(
+      (m) => m.userUuid === userUuid && m.status !== 'SUSPENDED'
+    );
+    if (!zielMitglied) {
+      return fehler(404, 'Aktives Vereinsmitglied nicht gefunden.');
+    }
+
+    const aktiveClubAdmins = clubMembers.filter(
+      (m) => m.rolle === 'CLUB_ADMIN' && m.status === 'ACTIVE'
+    );
+    if (
+      zielMitglied.rolle === 'CLUB_ADMIN' &&
+      zielMitglied.status === 'ACTIVE' &&
+      aktiveClubAdmins.length <= 1
+    ) {
+      return fehler(
+        409,
+        'Der letzte aktive Vereinsadmin kann nicht aus dem Verein entfernt werden (Lockout-Schutz).',
+        'LAST_CLUB_ADMIN_LOCKOUT'
+      );
+    }
+
+    if (org.removeClubMembership) {
+      const entfernt = await org.removeClubMembership(clubId, userUuid);
+      if (!entfernt) {
+        return fehler(404, 'Vereinsmitgliedschaft konnte nicht entfernt werden.');
+      }
+      return json(200, { ok: true, mode: 'removed', clubId, userUuid });
+    }
+
+    // Fallback solange Core removeClubMembership noch nicht anbietet:
+    // Team-Zuordnungen im Verein + Vereinsmitgliedschaft auf SUSPENDED setzen (User-Konto bleibt unberührt).
+    for (const team of rechte.alleTeams) {
+      const tmListe = await org.listTeamMembers(team.id);
+      const tm = tmListe.find((m) => m.userUuid === userUuid && m.status !== 'SUSPENDED');
+      if (tm) {
+        await org.upsertTeamMembership({
+          userUuid,
+          teamId: team.id,
+          rolle: tm.rolle,
+          groups: [],
+          status: 'SUSPENDED',
+        });
+      }
+    }
+    await org.upsertClubMembership({
+      userUuid,
+      clubId,
+      rolle: 'CLUB_MEMBER',
+      status: 'SUSPENDED',
+    });
+    return json(200, { ok: true, mode: 'suspended', clubId, userUuid });
+  }
+
+  // GET /team-members — Team-Kader für TEAM_ADMIN (nur eigene Teams) oder CLUB_ADMIN (#2)
+  if (method === 'GET' && pfad === '/team-members') {
+    if (!istTeamAdminIrgendwo) {
+      return fehler(403, 'Nur Vereins- oder Team-Admins dürfen Teammitglieder verwalten.');
+    }
+
+    const includeSuspended = parseBoolQuery(req.query.includeSuspended, false);
+    const sichtbareTeams = rechte.istClubAdmin
+      ? rechte.alleTeams
+      : rechte.alleTeams.filter((t) => rechte.verwalteteTeamIds.has(t.id));
+
+    const membersByTeam: Record<string, TeamMitgliedEintragDTO[]> = {};
+    for (const team of sichtbareTeams) {
+      const liste = await org.listTeamMembers(team.id);
+      membersByTeam[team.id] = liste
+        .filter((m) => includeSuspended || m.status !== 'SUSPENDED')
+        .map((m) => ({
+          id: m.id,
+          userUuid: m.userUuid,
+          teamId: m.teamId,
+          rolle: m.rolle,
+          groups: [...m.groups],
+          status: m.status,
+          beigetretenAm: m.beigetretenAm,
+          user: {
+            uuid: m.user.uuid,
+            benutzername: m.user.benutzername,
+            vollerName: m.user.vollerName,
+            email: m.user.email,
+          },
+        }))
+        .sort((a, b) => a.user.vollerName.localeCompare(b.user.vollerName, 'de'));
+    }
+
+    return json(200, {
+      clubId,
+      istClubAdmin: rechte.istClubAdmin,
+      teams: sichtbareTeams,
+      membersByTeam,
+      unterstuetztDirekteEntfernung: Boolean(org.removeTeamMembership),
+    });
   }
 
   // PUT /teams/:teamId/members/:userUuid — Bestehendes Vereinsmitglied direkt Team + groups[] zuweisen (#26)
@@ -751,6 +1087,55 @@ async function handleClubScope(
       status,
     });
     return json(200, { teamMitgliedschaft: gespeichert });
+  }
+
+  // DELETE /teams/:teamId/members/:userUuid — Mitglied aus Team entfernen; Vereinsmitgliedschaft & User-Konto bleiben erhalten (#2)
+  if (method === 'DELETE' && teamMemberMatch) {
+    const teamId = decodeURIComponent(teamMemberMatch[1]);
+    const userUuid = decodeURIComponent(teamMemberMatch[2]);
+
+    const team = rechte.alleTeams.find((t) => t.id === teamId);
+    if (!team) {
+      return fehler(404, 'Team nicht in diesem Verein gefunden.');
+    }
+
+    if (!rechte.istClubAdmin && !rechte.verwalteteTeamIds.has(teamId)) {
+      return fehler(
+        403,
+        'Team-Admins dürfen ausschließlich Mitglieder aus Teams entfernen, für die sie TEAM_ADMIN sind.'
+      );
+    }
+
+    if (team.status === 'ARCHIVED') {
+      return fehler(
+        409,
+        'Archivierte Teams befinden sich im Lesemodus. Bitte zuerst reaktivieren.',
+        'TEAM_ARCHIVED'
+      );
+    }
+
+    const tmListe = await org.listTeamMembers(teamId);
+    const ziel = tmListe.find((m) => m.userUuid === userUuid && m.status !== 'SUSPENDED');
+    if (!ziel) {
+      return fehler(404, 'Aktives Teammitglied nicht gefunden.');
+    }
+
+    if (org.removeTeamMembership) {
+      const entfernt = await org.removeTeamMembership(teamId, userUuid);
+      if (!entfernt) {
+        return fehler(404, 'Teammitgliedschaft konnte nicht entfernt werden.');
+      }
+      return json(200, { ok: true, mode: 'removed', teamId, userUuid });
+    }
+
+    await org.upsertTeamMembership({
+      userUuid,
+      teamId,
+      rolle: ziel.rolle,
+      groups: [],
+      status: 'SUSPENDED',
+    });
+    return json(200, { ok: true, mode: 'suspended', teamId, userUuid });
   }
 
   // ==========================================================================
@@ -1111,7 +1496,9 @@ async function handleClubScope(
       }
 
       for (const p of installed) {
-        if (!p.enabledGlobally || p.manifest.navigation.surface !== 'app') continue;
+        const globalDeaktiviert =
+          'enabledGlobally' in p && (p as { enabledGlobally?: boolean }).enabledGlobally === false;
+        if (globalDeaktiviert || p.manifest.navigation.surface !== 'app') continue;
         const teamAktivMap: Record<string, boolean> = {};
         for (const team of rechte.alleTeams) {
           teamAktivMap[team.id] = teamAktiveMap.get(team.id)?.has(p.pluginId) ?? false;
@@ -1249,8 +1636,24 @@ export async function handleOrgAdminRequest(
     }
     return fehler(400, `Nicht unterstützter Scope: ${String(req.scope)}`);
   } catch (err) {
+    const rawStatus =
+      err && typeof err === 'object'
+        ? (err as { status?: unknown; statusCode?: unknown }).status ??
+          (err as { status?: unknown; statusCode?: unknown }).statusCode
+        : undefined;
+    const status =
+      typeof rawStatus === 'number' &&
+      Number.isInteger(rawStatus) &&
+      rawStatus >= 400 &&
+      rawStatus <= 599
+        ? rawStatus
+        : 500;
+    const code =
+      err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
+        ? (err as { code: string }).code
+        : undefined;
     const nachricht =
       err instanceof Error ? err.message : 'Unerwarteter Fehler im org-admin Backend.';
-    return fehler(500, nachricht);
+    return fehler(status, nachricht, code);
   }
 }

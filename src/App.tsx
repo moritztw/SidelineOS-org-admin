@@ -6,7 +6,9 @@ import {
   Menu,
   RotateCcw,
   Shield,
+  UserCog,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react';
 import type {
@@ -27,12 +29,16 @@ function holePanelIcon(panelId: string) {
       return Users;
     case 'club-members':
       return Shield;
+    case 'club-team-members':
+      return UsersRound;
     case 'club-invites':
       return Link2;
     case 'club-modules':
       return Layers;
     case 'system-clubs':
       return Building2;
+    case 'system-users':
+      return UserCog;
     default:
       return Users;
   }
@@ -103,10 +109,10 @@ export default function App() {
   const handlePersonaWechsel = (neu: SandboxPersonaId) => {
     setPersonaId(neu);
     if (neu === 'sysadmin') {
-      setAktivesPanelId('system-clubs');
+      setAktivesPanelId('system-users');
     } else if (neu === 'team-admin') {
       setAktiverClubId('club_monarchs');
-      setAktivesPanelId('club-invites');
+      setAktivesPanelId('club-team-members');
     } else {
       setAktiverClubId('club_monarchs');
       setAktivesPanelId('club-teams');
