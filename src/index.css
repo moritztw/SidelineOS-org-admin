@@ -6,6 +6,9 @@
   --sl-bg-topbar: #0f1318;
   --sl-bg-surface: #13171d;
   --sl-bg-elevated: #1e2530;
+  --sl-bg-hover: #252d3b;
+  --sl-bg-active: #2b3545;
+  --sl-bg-overlay: rgba(11, 14, 17, 0.72);
   --sl-border: #232933;
   --sl-border-strong: #36404f;
   --sl-text-heading: #ffffff;
@@ -15,12 +18,48 @@
   --sl-accent: #f59e0b;
   --sl-accent-hover: #fbbf24;
   --sl-accent-contrast: #0b0e11;
+  --sl-accent-soft: rgba(245, 158, 11, 0.14);
+  --sl-ring-focus: #f59e0b;
   --sl-danger: #dc2626;
   --sl-danger-text: #fca5a5;
   --sl-success: #16a34a;
   --sl-success-text: #86efac;
+  --sl-warning: #d97706;
   --sl-warning-text: #fde68a;
-  color-scheme: var(--sl-color-scheme, dark);
+  --sl-info: #2563eb;
+  --sl-info-text: #93c5fd;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --sl-color-scheme: light;
+  --sl-bg-canvas: #f8fafc;
+  --sl-bg-topbar: #ffffff;
+  --sl-bg-surface: #ffffff;
+  --sl-bg-elevated: #f1f5f9;
+  --sl-bg-hover: #e2e8f0;
+  --sl-bg-active: #e2e8f0;
+  --sl-bg-overlay: rgba(15, 23, 42, 0.4);
+  --sl-border: #e2e8f0;
+  --sl-border-strong: #cbd5e1;
+  --sl-text-heading: #0f172a;
+  --sl-text-primary: #1e293b;
+  --sl-text-muted: #475569;
+  --sl-text-subtle: #64748b;
+  --sl-accent: #d97706;
+  --sl-accent-hover: #b45309;
+  --sl-accent-contrast: #ffffff;
+  --sl-accent-soft: rgba(217, 119, 6, 0.12);
+  --sl-ring-focus: #d97706;
+  --sl-danger: #dc2626;
+  --sl-danger-text: #b91c1c;
+  --sl-success: #16a34a;
+  --sl-success-text: #15803d;
+  --sl-warning: #d97706;
+  --sl-warning-text: #b45309;
+  --sl-info: #2563eb;
+  --sl-info-text: #1d4ed8;
+  color-scheme: light;
 }
 
 @theme inline {
@@ -31,6 +70,9 @@
   --color-sl-topbar: var(--sl-bg-topbar);
   --color-sl-surface: var(--sl-bg-surface);
   --color-sl-elevated: var(--sl-bg-elevated);
+  --color-sl-hover: var(--sl-bg-hover);
+  --color-sl-active: var(--sl-bg-active);
+  --color-sl-overlay: var(--sl-bg-overlay);
   --color-sl-border: var(--sl-border);
   --color-sl-border-strong: var(--sl-border-strong);
   --color-sl-heading: var(--sl-text-heading);
@@ -40,11 +82,16 @@
   --color-sl-accent: var(--sl-accent);
   --color-sl-accent-hover: var(--sl-accent-hover);
   --color-sl-accent-contrast: var(--sl-accent-contrast);
+  --color-sl-accent-soft: var(--sl-accent-soft);
+  --color-sl-ring: var(--sl-ring-focus);
   --color-sl-danger: var(--sl-danger);
   --color-sl-danger-text: var(--sl-danger-text);
   --color-sl-success: var(--sl-success);
   --color-sl-success-text: var(--sl-success-text);
+  --color-sl-warning: var(--sl-warning);
   --color-sl-warning-text: var(--sl-warning-text);
+  --color-sl-info: var(--sl-info);
+  --color-sl-info-text: var(--sl-info-text);
 }
 
 @layer base {

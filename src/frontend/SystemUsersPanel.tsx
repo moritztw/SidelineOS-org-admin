@@ -50,15 +50,15 @@ const REGISTRIERUNGS_MODI: ReadonlyArray<{
     id: 'invite_only',
     deTitel: 'Nur per Einladung',
     enTitel: 'Invite Only',
-    deBeschreibung: 'Standard. Neue Konten entstehen über gültige Vereins- oder Team-Einladungslinks.',
-    enBeschreibung: 'Default. New accounts can only be created via valid club or team invite links.',
+    deBeschreibung: 'Standard. Neue Konten entstehen über gültige Space-Einladungslinks.',
+    enBeschreibung: 'Default. New accounts can only be created via valid space invite links.',
   },
   {
     id: 'open',
     deTitel: 'Offene Registrierung',
     enTitel: 'Open Registration',
-    deBeschreibung: 'Selbstregistrierung über /api/v2/auth/register inkl. autarkem Nutzer-Workspace.',
-    enBeschreibung: 'Self-registration via /api/v2/auth/register with a personal user workspace.',
+    deBeschreibung: 'Selbstregistrierung über /api/v3/auth/register inkl. persönlichem Nutzer-Workspace.',
+    enBeschreibung: 'Self-registration via /api/v3/auth/register with a personal user workspace.',
   },
   {
     id: 'closed',
@@ -354,8 +354,8 @@ export function SystemUsersPanel({
             <p className="mt-0.5 text-xs text-sl-muted">
               {tText(
                 locale,
-                'Steuert das Verhalten von /api/v2/auth/register für neue Benutzerkonten.',
-                'Controls /api/v2/auth/register behavior for new user accounts.'
+                'Steuert das Verhalten von /api/v3/auth/register für neue Benutzerkonten.',
+                'Controls /api/v3/auth/register behavior for new user accounts.'
               )}
             </p>
           </div>
@@ -590,8 +590,8 @@ export function SystemUsersPanel({
               <p className="text-xs leading-relaxed text-sl-muted">
                 {tText(
                   locale,
-                  `Das Benutzerkonto @${loeschZiel.benutzername} (${loeschZiel.email}) wird unwiderruflich entfernt. Alle aktiven Sitzungen sowie Vereins- und Teammitgliedschaften dieses Kontos werden mitgelöscht.`,
-                  `Account @${loeschZiel.benutzername} (${loeschZiel.email}) will be permanently removed along with all active sessions and club/team memberships.`
+                  `Das Benutzerkonto @${loeschZiel.benutzername} (${loeschZiel.email}) wird unwiderruflich entfernt. Alle aktiven Sitzungen sowie Space-Mitgliedschaften dieses Kontos werden mitgelöscht.`,
+                  `Account @${loeschZiel.benutzername} (${loeschZiel.email}) will be permanently removed along with all active sessions and space memberships.`
                 )}
               </p>
             </div>

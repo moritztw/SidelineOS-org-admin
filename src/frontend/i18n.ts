@@ -1,9 +1,15 @@
 import type {
   BenutzerAccountStatus,
-  ClubRolle,
+  PluginCatalogCategory,
+  PluginNavigationSection,
   ProfilSichtbarkeit,
   RegistrierungsModus,
-  TeamRolle,
+  SpaceJoinPolicy,
+  SpaceKind,
+  SpaceMemberListVisibility,
+  SpaceRolle,
+  SpaceStatus,
+  SpaceVisibility,
   UnterstuetzteSprache,
 } from '@sidelineos/plugin-sdk';
 
@@ -15,22 +21,136 @@ export function tText(locale: UnterstuetzteSprache, de: string, en: string): str
   return locale === 'en' ? en : de;
 }
 
-export function clubRolleLabel(rolle: ClubRolle, locale: UnterstuetzteSprache): string {
-  if (locale === 'en') {
-    return rolle === 'CLUB_ADMIN' ? 'Club Admin' : 'Club Member';
-  }
-  return rolle === 'CLUB_ADMIN' ? 'Vereinsadmin' : 'Vereinsmitglied';
+export function spaceKindLabel(kind: SpaceKind, locale: UnterstuetzteSprache): string {
+  const mapDe: Record<SpaceKind, string> = {
+    club: 'Verein',
+    department: 'Abteilung / Sparte',
+    team: 'Team',
+    unit: 'Unit / Positionsgruppe',
+    event: 'Event / Camp',
+    group: 'Gruppe',
+    project: 'Projekt',
+  };
+  const mapEn: Record<SpaceKind, string> = {
+    club: 'Club',
+    department: 'Department',
+    team: 'Team',
+    unit: 'Unit',
+    event: 'Event / Camp',
+    group: 'Group',
+    project: 'Project',
+  };
+  return locale === 'en' ? mapEn[kind] : mapDe[kind];
 }
 
-export function teamRolleLabel(rolle: TeamRolle, locale: UnterstuetzteSprache): string {
+export function spaceRolleLabel(role: SpaceRolle, locale: UnterstuetzteSprache): string {
   if (locale === 'en') {
-    if (rolle === 'TEAM_ADMIN') return 'Team Admin';
-    if (rolle === 'STAFF') return 'Staff / Coach';
+    if (role === 'SPACE_ADMIN') return 'Space Admin';
+    if (role === 'STAFF') return 'Staff / Coach';
+    if (role === 'GUEST') return 'Guest (Read-only)';
     return 'Member';
   }
-  if (rolle === 'TEAM_ADMIN') return 'Team-Admin';
-  if (rolle === 'STAFF') return 'Trainer / Staff';
+  if (role === 'SPACE_ADMIN') return 'Space-Admin';
+  if (role === 'STAFF') return 'Trainer / Staff';
+  if (role === 'GUEST') return 'Gast (Lesend)';
   return 'Mitglied';
+}
+
+export function spaceStatusLabel(status: SpaceStatus, locale: UnterstuetzteSprache): string {
+  if (locale === 'en') {
+    if (status === 'ARCHIVED') return 'Archived';
+    if (status === 'LOCKED') return 'Locked';
+    return 'Active';
+  }
+  if (status === 'ARCHIVED') return 'Archiviert';
+  if (status === 'LOCKED') return 'Gesperrt';
+  return 'Aktiv';
+}
+
+export function spaceVisibilityLabel(
+  visibility: SpaceVisibility,
+  locale: UnterstuetzteSprache
+): string {
+  if (locale === 'en') {
+    if (visibility === 'public') return 'Public';
+    if (visibility === 'org') return 'Organization';
+    return 'Private';
+  }
+  if (visibility === 'public') return 'Öffentlich';
+  if (visibility === 'org') return 'Organisation';
+  return 'Privat';
+}
+
+export function joinPolicyLabel(policy: SpaceJoinPolicy, locale: UnterstuetzteSprache): string {
+  if (locale === 'en') {
+    if (policy === 'open') return 'Open join';
+    if (policy === 'approval') return 'Request & approval';
+    return 'Invite only';
+  }
+  if (policy === 'open') return 'Offener Beitritt';
+  if (policy === 'approval') return 'Anfrage & Freigabe';
+  return 'Nur per Einladung';
+}
+
+export function memberListVisibilityLabel(
+  visibility: SpaceMemberListVisibility,
+  locale: UnterstuetzteSprache
+): string {
+  if (locale === 'en') {
+    return visibility === 'admins_only' ? 'Space admins only' : 'All space members';
+  }
+  return visibility === 'admins_only' ? 'Nur Space-Admins' : 'Alle Space-Mitglieder';
+}
+
+export function catalogCategoryLabel(
+  category: PluginCatalogCategory,
+  locale: UnterstuetzteSprache
+): string {
+  const mapDe: Record<PluginCatalogCategory, string> = {
+    core: 'System / Core',
+    dev: 'Entwicklung',
+    tactics: 'Taktik & Analyse',
+    creation: 'Erstellung',
+    organisation: 'Organisation',
+    community: 'Community',
+    data: 'Datenpakete',
+  };
+  const mapEn: Record<PluginCatalogCategory, string> = {
+    core: 'Core',
+    dev: 'Development',
+    tactics: 'Tactics & Analysis',
+    creation: 'Creation',
+    organisation: 'Organisation',
+    community: 'Community',
+    data: 'Data Packs',
+  };
+  return locale === 'en' ? mapEn[category] : mapDe[category];
+}
+
+export function navigationSectionLabel(
+  section: PluginNavigationSection | undefined,
+  locale: UnterstuetzteSprache
+): string {
+  if (!section) return tText(locale, 'Allgemein', 'General');
+  const mapDe: Record<PluginNavigationSection, string> = {
+    overview: 'Übersicht',
+    organisation: 'Organisation',
+    tactics: 'Taktik',
+    creation: 'Erstellung',
+    members: 'Mitglieder',
+    community: 'Community',
+    tools: 'Werkzeuge',
+  };
+  const mapEn: Record<PluginNavigationSection, string> = {
+    overview: 'Overview',
+    organisation: 'Organisation',
+    tactics: 'Tactics',
+    creation: 'Creation',
+    members: 'Members',
+    community: 'Community',
+    tools: 'Tools',
+  };
+  return locale === 'en' ? mapEn[section] : mapDe[section];
 }
 
 export function accountStatusLabel(

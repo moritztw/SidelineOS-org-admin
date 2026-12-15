@@ -1,94 +1,105 @@
 import type {
+  AnalyticsRollupPunkt,
   BenutzerAccountStatus,
   BenutzerKonto,
-  ClubKontext,
-  ClubMitgliedschaft,
-  ClubRolle,
-  ClubSpeicherStatus,
   EinladungEintrag,
   MitgliedschaftStatus,
   NotificationDispatchErgebnis,
+  PluginCatalogCategory,
+  PluginNavigationSection,
   PluginNotificationChannelInfo,
   ProfilSichtbarkeit,
   RegistrierungsModus,
-  TeamKontext,
-  TeamMitgliedschaft,
-  TeamRolle,
+  SpaceBreadcrumbEintrag,
+  SpaceJoinPolicy,
+  SpaceKind,
+  SpaceKontext,
+  SpaceMemberListVisibility,
+  SpaceMitgliedschaft,
+  SpaceRolle,
+  SpaceStatus,
+  SpaceTiefe,
+  SpaceVisibility,
 } from '@sidelineos/plugin-sdk';
 
-export interface TeamUebersichtEintrag extends TeamKontext {
-  mitgliederAnzahl: number;
+export interface SpaceAllgemeinAntwortDTO {
+  space: SpaceKontext;
+  breadcrumbs: SpaceBreadcrumbEintrag[];
+  effectiveRole: SpaceRolle | null;
+  isReadOnly: boolean;
   kannBearbeiten: boolean;
+  kannArchivieren: boolean;
+  parentSpaceName: string | null;
+  storagePoolSourceName: string | null;
 }
 
-export interface TeamsAntwortDTO {
-  club: ClubKontext;
-  teams: TeamUebersichtEintrag[];
-  istClubAdmin: boolean;
-  verwalteteTeamIds: string[];
+export interface UnterSpaceEintragDTO extends SpaceKontext {
+  mitgliederAnzahl: number;
+  direkteKinderAnzahl: number;
+  teilbaumHoehe: number;
+  kannBearbeiten: boolean;
+  kannVerschieben: boolean;
 }
 
-export interface TeamMitgliedZuordnungDTO {
-  teamId: string;
-  teamName: string;
-  teamStatus: TeamKontext['status'];
-  akzentFarbe: string;
-  rolle: TeamRolle;
-  groups: string[];
-  status: MitgliedschaftStatus;
-}
-
-export interface ClubMitgliedMitTeamsDTO {
-  mitgliedschaft: ClubMitgliedschaft;
-  user: Pick<BenutzerKonto, 'uuid' | 'benutzername' | 'vollerName' | 'email' | 'erstelltAm'>;
-  teams: TeamMitgliedZuordnungDTO[];
-  istLetzterAktiverClubAdmin: boolean;
-}
-
-export interface ClubMitgliederAntwortDTO {
-  clubId: string;
-  aktiverClubAdminAnzahl: number;
-  members: ClubMitgliedMitTeamsDTO[];
-  teams: TeamKontext[];
-  unterstuetztDirekteEntfernung: boolean;
-}
-
-export interface TeamMitgliedEintragDTO {
+export interface VerschiebeZielDTO {
   id: string;
-  userUuid: string;
-  teamId: string;
-  rolle: TeamRolle;
-  groups: string[];
-  status: MitgliedschaftStatus;
-  beigetretenAm: string;
-  user: Pick<BenutzerKonto, 'uuid' | 'benutzername' | 'vollerName' | 'email'>;
-}
-
-export interface TeamMitgliederAntwortDTO {
-  clubId: string;
-  istClubAdmin: boolean;
-  teams: TeamKontext[];
-  membersByTeam: Record<string, TeamMitgliedEintragDTO[]>;
-  unterstuetztDirekteEntfernung: boolean;
-}
-
-export interface GruppenVorlageDTO {
-  id: string;
-  clubId: string | null;
   name: string;
-  groups: string[];
+  kind: SpaceKind;
+  depth: SpaceTiefe;
+  pfadLabel: string;
+}
+
+export interface UnterSpacesAntwortDTO {
+  space: SpaceKontext;
+  children: UnterSpaceEintragDTO[];
+  maxDepth: 3;
+  kannUnterSpaceAnlegen: boolean;
+  isReadOnly: boolean;
+  moeglicheVerschiebeZiele: VerschiebeZielDTO[];
+}
+
+export interface KindSpaceZuordnungDTO {
+  spaceId: string;
+  spaceName: string;
+  spaceKind: SpaceKind;
+  spaceStatus: SpaceStatus;
+  accentColor: string;
+  role: SpaceRolle;
+  tags: string[];
+  status: MitgliedschaftStatus;
+}
+
+export interface SpaceMitgliedEintragDTO {
+  mitgliedschaft: SpaceMitgliedschaft;
+  user: Pick<BenutzerKonto, 'uuid' | 'benutzername' | 'vollerName' | 'email' | 'erstelltAm'>;
+  kindSpaces: KindSpaceZuordnungDTO[];
+  istLetzterAktiverSpaceAdmin: boolean;
+}
+
+export interface SpaceMitgliederAntwortDTO {
+  space: SpaceKontext;
+  aktiverSpaceAdminAnzahl: number;
+  members: SpaceMitgliedEintragDTO[];
+  verwalteteKindSpaces: SpaceKontext[];
+  isReadOnly: boolean;
+}
+
+export interface TagVorlageDTO {
+  id: string;
+  spaceId: string | null;
+  name: string;
+  tags: string[];
   vordefiniert: boolean;
   erstelltAm?: string;
 }
 
 export interface EinladungenAntwortDTO {
-  clubId: string;
-  istClubAdmin: boolean;
-  verwalteteTeamIds: string[];
+  space: SpaceKontext;
+  zielSpaces: SpaceKontext[];
   invitations: EinladungEintrag[];
-  teams: TeamKontext[];
   notificationChannels: PluginNotificationChannelInfo[];
   smtpAktiv: boolean;
+  isReadOnly: boolean;
 }
 
 export interface EinladungErstellenAntwortDTO {
@@ -98,39 +109,63 @@ export interface EinladungErstellenAntwortDTO {
   notification?: NotificationDispatchErgebnis | null;
 }
 
-export interface ClubModulEintragDTO {
+export interface SpaceModulEintragDTO {
   pluginId: string;
   name: string;
   kurzbeschreibung: string;
   version: string;
-  scopes: Array<'user' | 'club' | 'team' | 'global'>;
-  clubAktiv: boolean;
-  teamAktivMap: Record<string, boolean>;
-  quelle: 'core' | 'runtime-discovery' | 'plugin-settings';
+  catalogCategory: PluginCatalogCategory;
+  navigationSection?: PluginNavigationSection;
+  scopes: Array<'user' | 'space' | 'global'>;
+  spaceAktiv: boolean;
+  kindAktivMap: Record<string, boolean>;
+  quelle: 'core' | 'plugin-settings';
 }
 
-export interface ClubModuleAntwortDTO {
-  clubId: string;
-  teams: TeamKontext[];
-  modules: ClubModulEintragDTO[];
+export interface SpaceModuleAntwortDTO {
+  space: SpaceKontext;
+  kindSpaces: SpaceKontext[];
+  modules: SpaceModulEintragDTO[];
   coreSteuerungAktiv: boolean;
+  isReadOnly: boolean;
   hinweisCode?: 'CORE_SCOPE_MODULES_UNAVAILABLE' | null;
 }
 
-/** Strikte Metadaten-only-Ansicht für Sysadmins (#23) — keinerlei Vereinsinhalte. */
-export interface SystemClubMetadatenDTO {
+/** Strikte Metadaten-only-Ansicht für Sysadmins — keinerlei fachliche Space-Inhalte. */
+export interface SystemSpaceMetadatenDTO {
   id: string;
   slug: string;
   name: string;
-  teamCount: number;
-  activeTeamCount: number;
-  archivedTeamCount: number;
-  speicher: ClubSpeicherStatus;
-  erstelltAm: string;
+  kind: SpaceKind;
+  status: SpaceStatus;
+  accentColor: string;
+  visibility: SpaceVisibility;
+  lockOwnerNode?: string | null;
+  lockExpiresAt?: string | null;
+  childSpaceCount: number;
+  activeChildCount: number;
+  archivedChildCount: number;
+  lockedChildCount: number;
+  storageNodeId: string;
+  storageQuotaBytes: number | null;
+  storageUsedBytes: number;
+  storageSoftLimitPercent: number;
+  createdAt: string;
 }
 
-export interface SystemClubsAntwortDTO {
-  clubs: SystemClubMetadatenDTO[];
+export interface SystemSpacesAntwortDTO {
+  spaces: SystemSpaceMetadatenDTO[];
+}
+
+export interface SystemSpaceErstellenAntwortDTO {
+  space: SystemSpaceMetadatenDTO;
+  initialAdmin: {
+    uuid: string;
+    benutzername: string;
+    vollerName: string;
+    email: string;
+    neuAngelegt: boolean;
+  } | null;
 }
 
 export interface SystemBenutzerEintragDTO {
@@ -168,44 +203,64 @@ export interface SystemPasswordResetAntwortDTO {
   resetEndpoint: string;
 }
 
-export interface SystemClubErstellenAntwortDTO {
-  club: SystemClubMetadatenDTO;
-  initialAdmin: {
-    uuid: string;
-    benutzername: string;
-    vollerName: string;
-    email: string;
-    neuAngelegt: boolean;
-  } | null;
+export interface SystemAnalyticsScopeOptionDTO {
+  scopeKey: string;
+  label: string;
 }
 
-export const STANDARD_GRUPPEN_VORLAGEN: readonly GruppenVorlageDTO[] = [
+export interface SystemAnalyticsAntwortDTO {
+  fromDate: string;
+  toDate: string;
+  scopeKey: string;
+  pluginId: string;
+  analyticsEnabled: boolean | null;
+  kannToggleSteuern: boolean;
+  rollups: AnalyticsRollupPunkt[];
+  gesamtEreignisse: number;
+  unterdrueckteZeilen: number;
+  verfuegbareScopes: SystemAnalyticsScopeOptionDTO[];
+  verfuegbarePlugins: string[];
+}
+
+export const SPACE_KINDS: readonly SpaceKind[] = [
+  'club',
+  'department',
+  'team',
+  'unit',
+  'event',
+  'group',
+  'project',
+];
+
+export const SPACE_ROLLEN: readonly SpaceRolle[] = ['SPACE_ADMIN', 'STAFF', 'MEMBER', 'GUEST'];
+
+export const STANDARD_TAG_VORLAGEN: readonly TagVorlageDTO[] = [
   {
     id: 'preset-american-football',
-    clubId: null,
+    spaceId: null,
     name: 'American Football',
-    groups: ['Offense', 'Defense', 'Special Teams', 'O-Line', 'D-Line', 'Skill', 'Coaches'],
+    tags: ['Offense', 'Defense', 'Special Teams', 'O-Line', 'D-Line', 'Skill', 'Coaches'],
     vordefiniert: true,
   },
   {
     id: 'preset-fussball',
-    clubId: null,
+    spaceId: null,
     name: 'Fußball',
-    groups: ['Torwart', 'Abwehr', 'Mittelfeld', 'Sturm', 'Trainerstab'],
+    tags: ['Torwart', 'Abwehr', 'Mittelfeld', 'Sturm', 'Trainerstab'],
     vordefiniert: true,
   },
   {
     id: 'preset-basketball',
-    clubId: null,
+    spaceId: null,
     name: 'Basketball / Hallensport',
-    groups: ['Guards', 'Forwards', 'Center', 'U19', 'Coaches'],
+    tags: ['Guards', 'Forwards', 'Center', 'U19', 'Coaches'],
     vordefiniert: true,
   },
   {
     id: 'preset-verein',
-    clubId: null,
+    spaceId: null,
     name: 'Vereinsorganisation',
-    groups: ['Vorstand', 'Jugendleitung', 'Kassenwart', 'Orga-Team', 'Schiedsrichter'],
+    tags: ['Vorstand', 'Jugendleitung', 'Kassenwart', 'Orga-Team', 'Schiedsrichter'],
     vordefiniert: true,
   },
 ];
@@ -242,22 +297,30 @@ export function istGueltigeHexFarbe(wert: string): boolean {
   return /^#[0-9a-fA-F]{6}$/.test(wert.trim());
 }
 
-export function normalisiereClubRolle(wert: unknown): ClubRolle | null {
-  if (wert === 'CLUB_ADMIN') return 'CLUB_ADMIN';
-  if (wert === 'CLUB_MEMBER' || wert === 'MEMBER') return 'CLUB_MEMBER';
-  return null;
+export function istGueltigerSpaceKind(wert: unknown): wert is SpaceKind {
+  return typeof wert === 'string' && (SPACE_KINDS as readonly string[]).includes(wert);
 }
 
-export function istGueltigeTeamRolle(wert: unknown): wert is TeamRolle {
-  return wert === 'TEAM_ADMIN' || wert === 'STAFF' || wert === 'MEMBER';
+export function istGueltigeSpaceRolle(wert: unknown): wert is SpaceRolle {
+  return typeof wert === 'string' && (SPACE_ROLLEN as readonly string[]).includes(wert);
+}
+
+export function istGueltigeSpaceVisibility(wert: unknown): wert is SpaceVisibility {
+  return wert === 'private' || wert === 'org' || wert === 'public';
+}
+
+export function istGueltigeJoinPolicy(wert: unknown): wert is SpaceJoinPolicy {
+  return wert === 'invite_only' || wert === 'approval' || wert === 'open';
+}
+
+export function istGueltigeMemberListVisibility(
+  wert: unknown
+): wert is SpaceMemberListVisibility {
+  return wert === 'members' || wert === 'admins_only';
 }
 
 export function istGueltigerMitgliedschaftStatus(wert: unknown): wert is MitgliedschaftStatus {
   return wert === 'ACTIVE' || wert === 'PENDING' || wert === 'SUSPENDED';
-}
-
-export function istGueltigerScopeTyp(wert: unknown): wert is 'club' | 'team' {
-  return wert === 'club' || wert === 'team';
 }
 
 export function istGueltigerRegistrierungsModus(wert: unknown): wert is RegistrierungsModus {
@@ -268,7 +331,7 @@ export function istGueltigerAccountStatus(wert: unknown): wert is 'ACTIVE' | 'SU
   return wert === 'ACTIVE' || wert === 'SUSPENDED';
 }
 
-export function bereinigeGruppen(eingabe: unknown): string[] {
+export function bereinigeTags(eingabe: unknown): string[] {
   if (!Array.isArray(eingabe)) return [];
   const gesehen = new Set<string>();
   const ergebnis: string[] = [];
@@ -291,19 +354,4 @@ export function formatiereBytes(bytes: number): string {
   const idx = Math.min(einheiten.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   const wert = bytes / 1024 ** idx;
   return `${wert >= 100 || idx === 0 ? Math.round(wert) : wert.toFixed(1)} ${einheiten[idx]}`;
-}
-
-export function teileTeamMitgliedschaft(
-  m: TeamMitgliedschaft,
-  team: TeamKontext
-): TeamMitgliedZuordnungDTO {
-  return {
-    teamId: team.id,
-    teamName: team.name,
-    teamStatus: team.status,
-    akzentFarbe: team.akzentFarbe,
-    rolle: m.rolle,
-    groups: [...m.groups],
-    status: m.status,
-  };
 }

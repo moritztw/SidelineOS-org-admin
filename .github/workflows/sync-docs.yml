@@ -1,0 +1,70 @@
+name: Sync Documentation to SidelineOS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/**'
+      - 'README.md'
+      - 'plugin.json'
+      - 'package.json'
+  workflow_dispatch:
+
+env:
+  DOC_SLUG: org-admin
+  TARGET_REPO: moritztw/SidelineOS
+
+jobs:
+  sync-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Quell-Repository auschecken
+        uses: actions/checkout@v4
+
+      - name: Export-Verzeichnis und meta.json erzeugen
+        run: |
+          mkdir -p _docs_export/docs
+          cp README.md _docs_export/README.md
+          cp -r docs/. _docs_export/docs/
+
+          node -e '
+            const fs = require("node:fs");
+            const manifest = JSON.parse(fs.readFileSync("plugin.json", "utf8"));
+            const meta = {
+              slug: process.env.DOC_SLUG,
+              pluginId: manifest.id,
+              name: manifest.name,
+              version: manifest.version,
+              sdkVersion: manifest.sdkVersion,
+              catalogCategory: manifest.catalogCategory,
+              repository: process.env.GITHUB_REPOSITORY,
+              syncedAt: new Date().toISOString()
+            };
+            fs.writeFileSync("_docs_export/meta.json", JSON.stringify(meta, null, 2) + "\n");
+          '
+
+      - name: Ziel-Repository moritztw/SidelineOS auschecken
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TARGET_REPO }}
+          token: ${{ secrets.DOCS_SYNC_TOKEN }}
+          path: target-docs
+
+      - name: Dokumentation spiegeln (rsync --delete)
+        run: |
+          mkdir -p "target-docs/content/${DOC_SLUG}"
+          rsync -a --delete "_docs_export/" "target-docs/content/${DOC_SLUG}/"
+
+      - name: Änderungen committen und pushen
+        working-directory: target-docs
+        run: |
+          git config user.name "sidelineos-docs-bot"
+          git config user.email "docs-bot@sidelineos.de"
+          git add "content/${DOC_SLUG}"
+          if git diff --staged --quiet; then
+            echo "Keine Dokumentationsänderungen zu synchronisieren."
+            exit 0
+          fi
+          git commit -m "docs(${DOC_SLUG}): synchronisiere Dokumentation aus ${GITHUB_REPOSITORY}@${GITHUB_SHA::7}"
+          git push

@@ -1,40 +1,53 @@
 import type {
-  ClubRolle,
   PluginBackendAnfrage,
   PluginBackendAntwort,
   PluginBackendKontext,
-  TeamKontext,
+  PluginCoreOrgScope,
+  SpaceKontext,
+  SpaceRolle,
 } from '@sidelineos/plugin-sdk';
 import {
-  STANDARD_GRUPPEN_VORLAGEN,
-  bereinigeGruppen,
+  STANDARD_TAG_VORLAGEN,
+  bereinigeTags,
   istGueltigerAccountStatus,
   istGueltigerMitgliedschaftStatus,
   istGueltigerRegistrierungsModus,
-  istGueltigerScopeTyp,
   istGueltigerSlug,
+  istGueltigerSpaceKind,
   istGueltigeHexFarbe,
-  istGueltigeTeamRolle,
-  normalisiereClubRolle,
+  istGueltigeJoinPolicy,
+  istGueltigeMemberListVisibility,
+  istGueltigeSpaceRolle,
+  istGueltigeSpaceVisibility,
   normalisiereSlug,
-  teileTeamMitgliedschaft,
-  type ClubMitgliedMitTeamsDTO,
-  type ClubModulEintragDTO,
-  type GruppenVorlageDTO,
+  type KindSpaceZuordnungDTO,
+  type SpaceMitgliedEintragDTO,
+  type SpaceModulEintragDTO,
+  type SystemAnalyticsScopeOptionDTO,
   type SystemBenutzerEintragDTO,
-  type SystemClubMetadatenDTO,
-  type TeamMitgliedEintragDTO,
-  type TeamUebersichtEintrag,
+  type SystemSpaceMetadatenDTO,
+  type TagVorlageDTO,
+  type UnterSpaceEintragDTO,
+  type VerschiebeZielDTO,
 } from '../shared/contracts.ts';
 
 function json(status: number, body: unknown): PluginBackendAntwort {
   return { status, body };
 }
 
-function fehler(status: number, nachricht: string, code?: string): PluginBackendAntwort {
+function fehler(
+  status: number,
+  nachricht: string,
+  code?: string,
+  extra?: Record<string, unknown>
+): PluginBackendAntwort {
   return {
     status,
-    body: code ? { fehler: nachricht, code } : { fehler: nachricht },
+    body: {
+      fehler: nachricht,
+      ...(code ? { code } : {}),
+      ...(extra ?? {}),
+    },
   };
 }
 
@@ -69,101 +82,293 @@ function erzeugeId(prefix: string): string {
   return `${prefix}_${rand}`;
 }
 
-interface VereinBerechtigung {
-  istClubAdmin: boolean;
-  verwalteteTeamIds: Set<string>;
-  alleTeams: TeamKontext[];
+function istSpaceAdminKontext(ctx: PluginBackendKontext): boolean {
+  return ctx.effectiveRole === 'SPACE_ADMIN' || ctx.user.istSysadmin;
 }
 
-/**
- * Ermittelt strikt mandanten- und teamgebundene Rechte innerhalb eines Vereins.
- * Ein TEAM_ADMIN darf ausschließlich Teams bearbeiten/einladen, für die er
- * innerhalb dieses Vereins `TEAM_ADMIN` ist.
- */
-async function ermittleVereinBerechtigung(
-  clubId: string,
-  ctx: PluginBackendKontext
-): Promise<VereinBerechtigung> {
-  const org = ctx.coreAdmin?.org;
-  if (!org) {
-    return {
-      istClubAdmin: false,
-      verwalteteTeamIds: new Set<string>(),
-      alleTeams: [],
-    };
-  }
-
-  const istClubAdmin = ctx.clubRolle === 'CLUB_ADMIN' || ctx.user.istSysadmin;
-  const alleTeams = await org.listTeams(clubId, { includeArchived: true });
-  const verwalteteTeamIds = new Set<string>();
-
-  if (istClubAdmin) {
-    for (const team of alleTeams) {
-      verwalteteTeamIds.add(team.id);
-    }
-    return { istClubAdmin: true, verwalteteTeamIds, alleTeams };
-  }
-
-  for (const team of alleTeams) {
-    try {
-      const mitglieder = await org.listTeamMembers(team.id);
-      const eintrag = mitglieder.find((m) => m.userUuid === ctx.user.uuid);
-      if (eintrag && eintrag.status === 'ACTIVE' && eintrag.rolle === 'TEAM_ADMIN') {
-        verwalteteTeamIds.add(team.id);
+function pruefeSpaceSchreibzugriff(
+  space: SpaceKontext,
+  ctx: PluginBackendKontext,
+  optionen?: { erlaubeReaktivierung?: boolean }
+): PluginBackendAntwort | null {
+  if (space.status === 'LOCKED') {
+    return fehler(
+      423,
+      `Der Space "${space.name}" ist derzeit extern gesperrt (z. B. Camp-Mirroring). Schreibvorgänge sind blockiert.`,
+      'SPACE_LOCKED',
+      {
+        lockOwnerNode: space.lockOwnerNode ?? ctx.lockInfo?.ownerNode ?? null,
+        lockExpiresAt: space.lockExpiresAt ?? ctx.lockInfo?.expiresAt ?? null,
       }
-    } catch {
-      // Kein Zugriff auf fremde Teams
-    }
+    );
   }
-
-  if (ctx.effektiveTeamRolle === 'TEAM_ADMIN' && ctx.team && ctx.team.clubId === clubId) {
-    verwalteteTeamIds.add(ctx.team.id);
+  if (space.status === 'ARCHIVED' && !optionen?.erlaubeReaktivierung) {
+    return fehler(
+      409,
+      `Der Space "${space.name}" ist archiviert und schreibgeschützt. Reaktiviere ihn zuerst unter "Allgemein & Status".`,
+      'SPACE_ARCHIVED'
+    );
   }
-
-  return { istClubAdmin: false, verwalteteTeamIds, alleTeams };
-}
-
-function baueSystemClubMetadaten(
-  club: {
-    id: string;
-    slug: string;
-    name: string;
-    speicher: SystemClubMetadatenDTO['speicher'];
-    erstelltAm: string;
-  },
-  teams: TeamKontext[]
-): SystemClubMetadatenDTO {
-  const activeTeamCount = teams.filter((t) => t.status === 'ACTIVE').length;
-  const archivedTeamCount = teams.filter((t) => t.status === 'ARCHIVED').length;
-  return {
-    id: club.id,
-    slug: club.slug,
-    name: club.name,
-    teamCount: teams.length,
-    activeTeamCount,
-    archivedTeamCount,
-    speicher: club.speicher,
-    erstelltAm: club.erstelltAm,
-  };
-}
-
-interface GroupTemplateRow {
-  id: string;
-  club_id: string;
-  name: string;
-  groups_json: string;
-  created_at: string;
+  if (ctx.isReadOnly && !optionen?.erlaubeReaktivierung && space.status === 'ACTIVE') {
+    return fehler(
+      403,
+      'Dieser Kontext befindet sich im schreibgeschützten Modus (z. B. Gastrolle).',
+      'READ_ONLY'
+    );
+  }
+  return null;
 }
 
 function istAktiverSysadminKonto(user: {
   istSysadmin: boolean;
   accountStatus?: string;
 }): boolean {
-  return (
-    user.istSysadmin &&
-    user.accountStatus !== 'SUSPENDED' &&
-    user.accountStatus !== 'DELETED'
-  );
+  return Boolean(user.istSysadmin) && (user.accountStatus ?? 'ACTIVE') === 'ACTIVE';
+}
+
+function mapCoreFehlerAntwort(
+  err: unknown,
+  fallbackNachricht: string
+): PluginBackendAntwort {
+  const e = err as {
+    status?: unknown;
+    statusCode?: unknown;
+    code?: unknown;
+    message?: unknown;
+    lockOwnerNode?: unknown;
+    lockExpiresAt?: unknown;
+  } | null;
+  const rawStatus =
+    typeof e?.status === 'number'
+      ? e.status
+      : typeof e?.statusCode === 'number'
+        ? e.statusCode
+        : null;
+  const nachricht =
+    typeof e?.message === 'string' && e.message.trim() ? e.message.trim() : fallbackNachricht;
+  const code = typeof e?.code === 'string' && e.code.trim() ? e.code.trim() : undefined;
+
+  if (rawStatus === 423 || code === 'SPACE_LOCKED') {
+    return fehler(423, nachricht, 'SPACE_LOCKED', {
+      lockOwnerNode: typeof e?.lockOwnerNode === 'string' ? e.lockOwnerNode : null,
+      lockExpiresAt: typeof e?.lockExpiresAt === 'string' ? e.lockExpiresAt : null,
+    });
+  }
+  if (rawStatus && rawStatus >= 400 && rawStatus < 600) {
+    return fehler(rawStatus, nachricht, code);
+  }
+  if (/423|locked|gesperrt.*knoten/i.test(nachricht)) {
+    return fehler(423, nachricht, 'SPACE_LOCKED');
+  }
+  if (/letzte.*(sysadmin|space.?admin)|selbstl|conflict|409|bereits vorhanden|zyklus|tiefe/i.test(nachricht)) {
+    return fehler(409, nachricht, code ?? 'CONFLICT');
+  }
+  if (/nicht gefunden|not found|404/i.test(nachricht)) {
+    return fehler(404, nachricht, code ?? 'NOT_FOUND');
+  }
+  return fehler(400, nachricht, code);
+}
+
+async function ladeBaumFuerRoot(
+  org: PluginCoreOrgScope,
+  rootSpaceId: string
+): Promise<SpaceKontext[]> {
+  if (typeof org.getSpaceTree === 'function') {
+    return org.getSpaceTree(rootSpaceId, { includeArchived: true });
+  }
+  return org.listSpaces({
+    rootSpaceId,
+    includeArchived: true,
+    includeLocked: true,
+  });
+}
+
+function berechneNachkommenIds(alleSpaces: SpaceKontext[], startId: string): Set<string> {
+  const kinderMap = new Map<string, SpaceKontext[]>();
+  for (const s of alleSpaces) {
+    if (!s.parentSpaceId) continue;
+    const liste = kinderMap.get(s.parentSpaceId) ?? [];
+    liste.push(s);
+    kinderMap.set(s.parentSpaceId, liste);
+  }
+
+  const besucht = new Set<string>();
+  const stack = [startId];
+  while (stack.length > 0) {
+    const aktuell = stack.pop()!;
+    const kinder = kinderMap.get(aktuell) ?? [];
+    for (const kind of kinder) {
+      if (!besucht.has(kind.id)) {
+        besucht.add(kind.id);
+        stack.push(kind.id);
+      }
+    }
+  }
+  return besucht;
+}
+
+function berechneTeilbaumHoehe(alleSpaces: SpaceKontext[], spaceId: string): number {
+  const kinderMap = new Map<string, SpaceKontext[]>();
+  for (const s of alleSpaces) {
+    if (!s.parentSpaceId) continue;
+    const liste = kinderMap.get(s.parentSpaceId) ?? [];
+    liste.push(s);
+    kinderMap.set(s.parentSpaceId, liste);
+  }
+
+  const besucht = new Set<string>();
+  function hoehe(id: string): number {
+    if (besucht.has(id)) return 0;
+    besucht.add(id);
+    const kinder = kinderMap.get(id) ?? [];
+    if (kinder.length === 0) return 0;
+    let maxH = 0;
+    for (const k of kinder) {
+      const h = 1 + hoehe(k.id);
+      if (h > maxH) maxH = h;
+    }
+    return maxH;
+  }
+
+  return hoehe(spaceId);
+}
+
+function bauePfadLabel(byId: Map<string, SpaceKontext>, space: SpaceKontext): string {
+  const teile: string[] = [space.name];
+  let curr = space.parentSpaceId ? byId.get(space.parentSpaceId) ?? null : null;
+  let guard = 0;
+  while (curr && guard < 8) {
+    teile.unshift(curr.name);
+    curr = curr.parentSpaceId ? byId.get(curr.parentSpaceId) ?? null : null;
+    guard += 1;
+  }
+  return teile.join(' › ');
+}
+
+/**
+ * Ermittelt, welche Nachkommen-Spaces des aktuellen Spaces vom aufrufenden
+ * SPACE_ADMIN effektiv verwaltet werden dürfen (inkl. `inheritParentAdmins`).
+ */
+async function ermittleVerwalteteNachkommen(
+  aktuellerSpace: SpaceKontext,
+  alleBaumSpaces: SpaceKontext[],
+  ctx: PluginBackendKontext,
+  org: PluginCoreOrgScope
+): Promise<Set<string>> {
+  const verwaltet = new Set<string>();
+  const byId = new Map(alleBaumSpaces.map((s) => [s.id, s]));
+  const nachkommenIds = berechneNachkommenIds(alleBaumSpaces, aktuellerSpace.id);
+
+  if (ctx.user.istSysadmin) {
+    for (const id of nachkommenIds) verwaltet.add(id);
+    return verwaltet;
+  }
+
+  const istAdminImAktuellen = ctx.effectiveRole === 'SPACE_ADMIN';
+
+  // Nach Tiefe sortieren, damit Vererbung von Eltern auf Kinder sauber greift
+  const sortierteNachkommen = alleBaumSpaces
+    .filter((s) => nachkommenIds.has(s.id))
+    .sort((a, b) => a.depth - b.depth);
+
+  for (const kind of sortierteNachkommen) {
+    const parentVerwaltet =
+      kind.parentSpaceId === aktuellerSpace.id
+        ? istAdminImAktuellen
+        : kind.parentSpaceId !== null && verwaltet.has(kind.parentSpaceId);
+
+    if (parentVerwaltet && kind.inheritParentAdmins) {
+      verwaltet.add(kind.id);
+      continue;
+    }
+
+    // Direkte SPACE_ADMIN-Mitgliedschaft prüfen (bei inheritParentAdmins === false)
+    if (byId.has(kind.id)) {
+      try {
+        const members = await org.listSpaceMembers(kind.id);
+        const eigen = members.find((m) => m.userUuid === ctx.user.uuid);
+        if (eigen && eigen.status === 'ACTIVE' && eigen.role === 'SPACE_ADMIN') {
+          verwaltet.add(kind.id);
+        }
+      } catch {
+        // Kein direkter Zugriff auf vertraulichen Unter-Space
+      }
+    }
+  }
+
+  return verwaltet;
+}
+
+function loeseSpeicherPoolQuelle(
+  space: SpaceKontext,
+  baumById: Map<string, SpaceKontext>
+): string | null {
+  if (space.storageMode === 'own') {
+    return space.name;
+  }
+  let curr = space.parentSpaceId ? baumById.get(space.parentSpaceId) ?? null : null;
+  let guard = 0;
+  while (curr && guard < 8) {
+    if (curr.storageMode === 'own' || curr.parentSpaceId === null) {
+      return curr.name;
+    }
+    curr = curr.parentSpaceId ? baumById.get(curr.parentSpaceId) ?? null : null;
+    guard += 1;
+  }
+  return null;
+}
+
+function baueSystemSpaceMetadaten(
+  root: SpaceKontext,
+  baum: SpaceKontext[]
+): SystemSpaceMetadatenDTO {
+  const kinder = baum.filter((s) => s.id !== root.id);
+  const activeChildCount = kinder.filter((s) => s.status === 'ACTIVE').length;
+  const archivedChildCount = kinder.filter((s) => s.status === 'ARCHIVED').length;
+  const lockedChildCount = kinder.filter((s) => s.status === 'LOCKED').length;
+
+  return {
+    id: root.id,
+    slug: root.slug,
+    name: root.name,
+    kind: root.kind,
+    status: root.status,
+    accentColor: root.accentColor,
+    visibility: root.visibility,
+    lockOwnerNode: root.lockOwnerNode ?? null,
+    lockExpiresAt: root.lockExpiresAt ?? null,
+    childSpaceCount: kinder.length,
+    activeChildCount,
+    archivedChildCount,
+    lockedChildCount,
+    storageNodeId: root.storageNodeId,
+    storageQuotaBytes: root.storageQuotaBytes,
+    storageUsedBytes: root.storageUsedBytes,
+    storageSoftLimitPercent: root.storageSoftLimitPercent,
+    createdAt: root.createdAt,
+  };
+}
+
+interface TagTemplateRow {
+  id: string;
+  space_id?: string | null;
+  club_id: string;
+  name: string;
+  groups_json: string;
+  created_at: string;
+}
+
+function formatIsoDatum(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function berechneStandardDatumsbereich(tage = 30): { fromDate: string; toDate: string } {
+  const heute = new Date();
+  const von = new Date(heute.getTime() - (tage - 1) * 24 * 60 * 60 * 1000);
+  return {
+    fromDate: formatIsoDatum(von),
+    toDate: formatIsoDatum(heute),
+  };
 }
 
 async function handleSystemScope(
@@ -172,57 +377,266 @@ async function handleSystemScope(
   pfad: string
 ): Promise<PluginBackendAntwort> {
   if (!ctx.user.istSysadmin) {
-    return fehler(403, 'Sysadmin-Berechtigung erforderlich.', 'SYSADMIN_REQUIRED');
+    return fehler(403, 'Nur System-Administratoren dürfen diesen Bereich verwenden.', 'FORBIDDEN');
   }
 
-  const method = req.method.toUpperCase();
+  const org = ctx.coreAdmin?.org;
+  const usersScope = ctx.coreAdmin?.users;
+  const analyticsScope = ctx.coreAdmin?.analytics;
 
-  // ==========================================================================
-  // A. Globaler Registrierungsmodus & Benutzerverwaltung (`core:users-manage`)
-  // ==========================================================================
-
-  if (pfad === '/registration-mode' || pfad === '/users' || pfad.startsWith('/users/')) {
-    if (!ctx.hasApprovedCapability('core:users-manage') || !ctx.coreAdmin?.users) {
+  // --- Root-Spaces (Metadaten-only) ---
+  if (req.method === 'GET' && pfad === '/spaces') {
+    if (!org) {
       return fehler(
         403,
-        'Privilegierte Capability "core:users-manage" ist für org-admin nicht freigegeben.',
-        'CAPABILITY_MISSING'
+        'Capability "core:org-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
+    }
+    const alleRootSpaces = await org.listSpaces({
+      parentSpaceId: null,
+      includeArchived: true,
+      includeLocked: true,
+    });
+    const roots = alleRootSpaces.filter((s) => s.parentSpaceId === null || s.depth === 0);
+    const metadaten: SystemSpaceMetadatenDTO[] = [];
+    for (const root of roots) {
+      const baum = await ladeBaumFuerRoot(org, root.id);
+      metadaten.push(baueSystemSpaceMetadaten(root, baum));
+    }
+    metadaten.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    return json(200, { spaces: metadaten });
+  }
+
+  if (req.method === 'POST' && pfad === '/spaces') {
+    if (!org) {
+      return fehler(
+        403,
+        'Capability "core:org-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
+    }
+    const body = leseObjektBody(req.body);
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const rawSlug = typeof body.slug === 'string' && body.slug.trim() ? body.slug : name;
+    const slug = normalisiereSlug(rawSlug);
+    const kind = istGueltigerSpaceKind(body.kind) ? body.kind : 'club';
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 400) : '';
+    const accentColor =
+      typeof body.accentColor === 'string' && istGueltigeHexFarbe(body.accentColor)
+        ? body.accentColor.trim()
+        : '#f59e0b';
+    const visibility = istGueltigeSpaceVisibility(body.visibility) ? body.visibility : 'private';
+    const joinPolicy = istGueltigeJoinPolicy(body.joinPolicy) ? body.joinPolicy : 'invite_only';
+
+    if (name.length < 2 || name.length > 80) {
+      return fehler(400, 'Space-Name muss zwischen 2 und 80 Zeichen lang sein.', 'VALIDATION_ERROR');
+    }
+    if (!istGueltigerSlug(slug)) {
+      return fehler(
+        400,
+        'Space-Slug darf nur Kleinbuchstaben, Ziffern und Bindestriche enthalten (3–48 Zeichen).',
+        'VALIDATION_ERROR'
       );
     }
 
-    const usersApi = ctx.coreAdmin.users;
-
-    // GET /system/registration-mode
-    if (method === 'GET' && pfad === '/registration-mode') {
-      const mode = await usersApi.getRegistrationMode();
-      return json(200, { mode });
+    const existierend = await org.listSpaces({
+      parentSpaceId: null,
+      includeArchived: true,
+      includeLocked: true,
+    });
+    if (existierend.some((s) => s.slug.toLowerCase() === slug.toLowerCase())) {
+      return fehler(409, `Ein Wurzel-Space mit dem Slug "${slug}" existiert bereits.`, 'DUPLICATE_SLUG');
     }
 
-    // PUT /system/registration-mode
-    if (method === 'PUT' && pfad === '/registration-mode') {
-      const body = leseObjektBody(req.body);
-      if (!istGueltigerRegistrierungsModus(body.mode)) {
+    const initialAdminMode =
+      typeof body.initialAdminMode === 'string' ? body.initialAdminMode : 'none';
+    const initialAdminUserUuid =
+      typeof body.initialAdminUserUuid === 'string' ? body.initialAdminUserUuid.trim() : '';
+    const neuAdmin = leseObjektBody(body.newAdmin);
+
+    let zielAdmin: {
+      uuid: string;
+      benutzername: string;
+      vollerName: string;
+      email: string;
+      neuAngelegt: boolean;
+    } | null = null;
+
+    if (initialAdminMode === 'existing') {
+      if (!usersScope) {
         return fehler(
-          400,
-          'Ungültiger Registrierungsmodus. Erlaubt: invite_only, open oder closed.',
-          'INVALID_REGISTRATION_MODE'
+          403,
+          'Capability "core:users-manage" wird benötigt, um bestehende Benutzer zuzuweisen.',
+          'CAPABILITY_REQUIRED'
         );
       }
-      const mode = await usersApi.setRegistrationMode(body.mode);
-      return json(200, { mode });
+      if (!initialAdminUserUuid) {
+        return fehler(400, 'Bitte einen bestehenden Benutzer als initialen Space-Admin wählen.', 'VALIDATION_ERROR');
+      }
+      const gefunden = await usersScope.findUser(initialAdminUserUuid);
+      if (!gefunden) {
+        return fehler(404, 'Ausgewählter Benutzer wurde nicht gefunden.', 'USER_NOT_FOUND');
+      }
+      zielAdmin = {
+        uuid: gefunden.uuid,
+        benutzername: gefunden.benutzername,
+        vollerName: gefunden.vollerName,
+        email: gefunden.email,
+        neuAngelegt: false,
+      };
+    } else if (initialAdminMode === 'create') {
+      if (!usersScope) {
+        return fehler(
+          403,
+          'Capability "core:users-manage" wird benötigt, um einen neuen Space-Admin anzulegen.',
+          'CAPABILITY_REQUIRED'
+        );
+      }
+      const benutzername =
+        typeof neuAdmin.benutzername === 'string' ? neuAdmin.benutzername.trim().toLowerCase() : '';
+      const vollerName = typeof neuAdmin.vollerName === 'string' ? neuAdmin.vollerName.trim() : '';
+      const email = typeof neuAdmin.email === 'string' ? neuAdmin.email.trim().toLowerCase() : '';
+      const passwort = typeof neuAdmin.passwort === 'string' ? neuAdmin.passwort : '';
+
+      if (benutzername.length < 3) {
+        return fehler(400, 'Benutzername des Admins muss mindestens 3 Zeichen lang sein.', 'VALIDATION_ERROR');
+      }
+      if (vollerName.length < 2) {
+        return fehler(400, 'Vollständiger Name des Admins ist erforderlich.', 'VALIDATION_ERROR');
+      }
+      if (!email.includes('@')) {
+        return fehler(400, 'Gültige E-Mail-Adresse des Admins ist erforderlich.', 'VALIDATION_ERROR');
+      }
+      if (passwort.length < 8) {
+        return fehler(400, 'Initialpasswort muss mindestens 8 Zeichen lang sein.', 'VALIDATION_ERROR');
+      }
+
+      const alleUsers = await usersScope.listUsers();
+      if (alleUsers.some((u) => u.benutzername.toLowerCase() === benutzername)) {
+        return fehler(409, `Benutzername "${benutzername}" ist bereits vergeben.`, 'DUPLICATE_USER');
+      }
+
+      const angelegt = await usersScope.createUser({
+        benutzername,
+        vollerName,
+        email,
+        passwort,
+        istSysadmin: false,
+      });
+      zielAdmin = {
+        uuid: angelegt.uuid,
+        benutzername: angelegt.benutzername,
+        vollerName: angelegt.vollerName,
+        email: angelegt.email,
+        neuAngelegt: true,
+      };
     }
 
-    // GET /system/users — Vollständige Benutzerübersicht für Sysadmins (#31)
-    if (method === 'GET' && pfad === '/users') {
-      const [alleBenutzer, registrationMode] = await Promise.all([
-        usersApi.listUsers(),
-        usersApi.getRegistrationMode(),
-      ]);
-      const aktiverSysadminAnzahl = alleBenutzer.filter(istAktiverSysadminKonto).length;
+    try {
+      const neuerSpace = await org.createSpace({
+        parentSpaceId: null,
+        slug,
+        name,
+        kind,
+        description,
+        accentColor,
+        visibility,
+        joinPolicy,
+        storageMode: 'own',
+      });
+      if (zielAdmin) {
+        await org.upsertSpaceMembership({
+          userUuid: zielAdmin.uuid,
+          spaceId: neuerSpace.id,
+          role: 'SPACE_ADMIN',
+          tags: [],
+          status: 'ACTIVE',
+        });
+      }
+      return json(201, {
+        space: baueSystemSpaceMetadaten(neuerSpace, [neuerSpace]),
+        initialAdmin: zielAdmin,
+      });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Wurzel-Space konnte nicht angelegt werden.');
+    }
+  }
 
-      const users: SystemBenutzerEintragDTO[] = alleBenutzer.map((u) => {
+  // --- Registrierungsmodus ---
+  if (req.method === 'GET' && pfad === '/registration-mode') {
+    if (!usersScope) {
+      return fehler(
+        403,
+        'Capability "core:users-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
+    }
+    const mode = await usersScope.getRegistrationMode();
+    return json(200, { mode });
+  }
+
+  if (req.method === 'PUT' && pfad === '/registration-mode') {
+    if (!usersScope) {
+      return fehler(
+        403,
+        'Capability "core:users-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
+    }
+    const body = leseObjektBody(req.body);
+    if (!istGueltigerRegistrierungsModus(body.mode)) {
+      return fehler(
+        400,
+        'Ungültiger Registrierungsmodus (erlaubt: invite_only, open, closed).',
+        'VALIDATION_ERROR'
+      );
+    }
+    try {
+      const gesetzt = await usersScope.setRegistrationMode(body.mode);
+      return json(200, { mode: gesetzt });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Registrierungsmodus konnte nicht gespeichert werden.');
+    }
+  }
+
+  // --- Benutzerverwaltung ---
+  if (req.method === 'GET' && pfad === '/users/select') {
+    if (!usersScope) {
+      return json(200, { users: [] });
+    }
+    const alle = await usersScope.listUsers();
+    return json(200, {
+      users: alle
+        .filter((u) => (u.accountStatus ?? 'ACTIVE') === 'ACTIVE')
+        .map((u) => ({
+          uuid: u.uuid,
+          benutzername: u.benutzername,
+          vollerName: u.vollerName,
+          email: u.email,
+          istSysadmin: u.istSysadmin,
+        })),
+    });
+  }
+
+  if (req.method === 'GET' && pfad === '/users') {
+    if (!usersScope) {
+      return fehler(
+        403,
+        'Capability "core:users-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
+    }
+    const [alle, registrationMode] = await Promise.all([
+      usersScope.listUsers(),
+      usersScope.getRegistrationMode(),
+    ]);
+    const aktiverSysadminAnzahl = alle.filter(istAktiverSysadminKonto).length;
+    const eintraege: SystemBenutzerEintragDTO[] = alle
+      .map((u) => {
         const accountStatus = u.accountStatus ?? 'ACTIVE';
-        const istAktivSys = istAktiverSysadminKonto({
+        const profileVisibility = u.profileVisibility ?? 'private';
+        const istAktivSysadmin = istAktiverSysadminKonto({
           istSysadmin: u.istSysadmin,
           accountStatus,
         });
@@ -233,1392 +647,1340 @@ async function handleSystemScope(
           email: u.email,
           istSysadmin: u.istSysadmin,
           accountStatus,
-          profileVisibility: u.profileVisibility ?? 'private',
+          profileVisibility,
           erstelltAm: u.erstelltAm,
           istEigenesKonto: u.uuid === ctx.user.uuid,
-          istLetzterAktiverSysadmin: istAktivSys && aktiverSysadminAnzahl <= 1,
+          istLetzterAktiverSysadmin: istAktivSysadmin && aktiverSysadminAnzahl <= 1,
         };
-      });
+      })
+      .sort((a, b) => a.vollerName.localeCompare(b.vollerName, 'de'));
 
-      return json(200, {
-        users,
-        aktiverSysadminAnzahl,
-        registrationMode,
-      });
+    return json(200, {
+      users: eintraege,
+      aktiverSysadminAnzahl,
+      registrationMode,
+    });
+  }
+
+  const userResetMatch = pfad.match(/^\/users\/([^/]+)\/password-reset$/);
+  if (req.method === 'POST' && userResetMatch) {
+    if (!usersScope) {
+      return fehler(
+        403,
+        'Capability "core:users-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
     }
-
-    // POST /system/users/:userUuid/password-reset
-    const resetMatch = pfad.match(/^\/users\/([^/]+)\/password-reset$/);
-    if (method === 'POST' && resetMatch) {
-      const userUuid = decodeURIComponent(resetMatch[1]);
-      const ziel = await usersApi.findUser(userUuid);
-      if (!ziel) {
-        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+    const userUuid = decodeURIComponent(userResetMatch[1]);
+    const ziel = await usersScope.findUser(userUuid);
+    if (!ziel) {
+      return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+    }
+    const body = leseObjektBody(req.body);
+    let expiresInHours = 24;
+    if (body.expiresInHours !== undefined) {
+      const parsed = Number(body.expiresInHours);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 168) {
+        return fehler(
+          400,
+          'Gültigkeitsdauer muss eine ganze Zahl zwischen 1 und 168 Stunden sein.',
+          'VALIDATION_ERROR'
+        );
       }
-
-      const body = leseObjektBody(req.body);
-      let expiresInHours = 24;
-      if (body.expiresInHours !== undefined) {
-        if (
-          typeof body.expiresInHours !== 'number' ||
-          !Number.isFinite(body.expiresInHours) ||
-          body.expiresInHours < 1 ||
-          body.expiresInHours > 168
-        ) {
-          return fehler(
-            400,
-            'Gültigkeitsdauer (expiresInHours) muss zwischen 1 und 168 Stunden liegen.',
-            'INVALID_EXPIRY'
-          );
-        }
-        expiresInHours = Math.floor(body.expiresInHours);
-      }
-
-      const ergebnis = await usersApi.createPasswordResetToken(userUuid, expiresInHours);
+      expiresInHours = parsed;
+    }
+    try {
+      const ergebnis = await usersScope.createPasswordResetToken(userUuid, expiresInHours);
       return json(201, {
         userUuid,
         token: ergebnis.token,
         gueltigBis: ergebnis.gueltigBis,
-        resetEndpoint: '/api/v2/auth/reset-password',
+        resetEndpoint: '/api/v3/auth/reset-password',
       });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Passwort-Reset-Token konnte nicht erzeugt werden.');
     }
+  }
 
-    // PATCH /system/users/:userUuid — Konto sperren/reaktivieren, Sysadmin-Status oder Stammdaten ändern
-    const patchUserMatch = pfad.match(/^\/users\/([^/]+)$/);
-    if (method === 'PATCH' && patchUserMatch) {
-      const userUuid = decodeURIComponent(patchUserMatch[1]);
-      const ziel = await usersApi.findUser(userUuid);
-      if (!ziel) {
-        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
-      }
+  const userMatch = pfad.match(/^\/users\/([^/]+)$/);
+  if (userMatch) {
+    if (!usersScope) {
+      return fehler(
+        403,
+        'Capability "core:users-manage" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
+    }
+    const userUuid = decodeURIComponent(userMatch[1]);
 
+    if (req.method === 'PATCH') {
       const body = leseObjektBody(req.body);
       const patch: {
         vollerName?: string;
         email?: string;
         istSysadmin?: boolean;
         accountStatus?: 'ACTIVE' | 'SUSPENDED';
-        metadata?: Record<string, unknown>;
       } = {};
 
       if (body.vollerName !== undefined) {
-        const vollerName = typeof body.vollerName === 'string' ? body.vollerName.trim() : '';
-        if (vollerName.length < 2 || vollerName.length > 80) {
-          return fehler(400, 'Voller Name muss zwischen 2 und 80 Zeichen lang sein.');
+        if (typeof body.vollerName !== 'string' || body.vollerName.trim().length < 2) {
+          return fehler(400, 'Name muss mindestens 2 Zeichen enthalten.', 'VALIDATION_ERROR');
         }
-        patch.vollerName = vollerName;
+        patch.vollerName = body.vollerName.trim();
       }
-
       if (body.email !== undefined) {
-        const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          return fehler(400, 'Bitte eine gültige E-Mail-Adresse angeben.');
+        if (typeof body.email !== 'string' || !body.email.trim().includes('@')) {
+          return fehler(400, 'Gültige E-Mail-Adresse erforderlich.', 'VALIDATION_ERROR');
         }
-        patch.email = email;
+        patch.email = body.email.trim().toLowerCase();
       }
-
       if (body.istSysadmin !== undefined) {
         if (typeof body.istSysadmin !== 'boolean') {
-          return fehler(400, 'istSysadmin muss ein Wahrheitswert (boolean) sein.');
+          return fehler(400, 'istSysadmin muss ein Boolean-Wert sein.', 'VALIDATION_ERROR');
         }
         patch.istSysadmin = body.istSysadmin;
       }
-
       if (body.accountStatus !== undefined) {
         if (!istGueltigerAccountStatus(body.accountStatus)) {
-          return fehler(400, 'accountStatus muss "ACTIVE" oder "SUSPENDED" sein.');
+          return fehler(
+            400,
+            'Ungültiger Kontostatus (erlaubt: ACTIVE, SUSPENDED).',
+            'VALIDATION_ERROR'
+          );
         }
         patch.accountStatus = body.accountStatus;
       }
 
-      if (
-        body.metadata !== undefined &&
-        typeof body.metadata === 'object' &&
-        body.metadata !== null &&
-        !Array.isArray(body.metadata)
-      ) {
-        patch.metadata = body.metadata as Record<string, unknown>;
-      }
-
       if (Object.keys(patch).length === 0) {
-        return fehler(400, 'Keine gültigen Änderungen angegeben.');
+        return fehler(400, 'Keine gültigen Änderungsfelder übermittelt.', 'VALIDATION_ERROR');
       }
 
-      if (userUuid === ctx.user.uuid && patch.accountStatus === 'SUSPENDED') {
-        return fehler(
-          409,
-          'Das eigene aktive Sysadmin-Konto kann nicht gesperrt werden.',
-          'SELF_SUSPEND_BLOCKED'
-        );
-      }
-
-      const alleBenutzer = await usersApi.listUsers();
-      const aktiverSysadminAnzahl = alleBenutzer.filter(istAktiverSysadminKonto).length;
-      const zielIstAktiverSysadmin = istAktiverSysadminKonto(ziel);
-      const bleibtAktiverSysadmin =
-        (patch.istSysadmin ?? ziel.istSysadmin) &&
-        (patch.accountStatus ?? ziel.accountStatus ?? 'ACTIVE') === 'ACTIVE';
-
-      if (zielIstAktiverSysadmin && !bleibtAktiverSysadmin && aktiverSysadminAnzahl <= 1) {
-        return fehler(
-          409,
-          'Der letzte aktive Sysadmin kann nicht gesperrt oder herabgestuft werden.',
-          'LAST_SYSADMIN_LOCKOUT'
-        );
-      }
-
-      const aktualisiert = await usersApi.updateUser(userUuid, patch);
-      if (!aktualisiert) {
-        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
-      }
-      return json(200, { user: aktualisiert });
-    }
-
-    // DELETE /system/users/:userUuid — DSGVO-Löschung über Core-SDK
-    const deleteUserMatch = pfad.match(/^\/users\/([^/]+)$/);
-    if (method === 'DELETE' && deleteUserMatch) {
-      const userUuid = decodeURIComponent(deleteUserMatch[1]);
-      if (userUuid === ctx.user.uuid) {
-        return fehler(
-          409,
-          'Das eigene aktive Konto kann nicht über die Systemverwaltung gelöscht werden.',
-          'SELF_DELETE_BLOCKED'
-        );
-      }
-
-      const ziel = await usersApi.findUser(userUuid);
+      const alle = await usersScope.listUsers();
+      const ziel = alle.find((u) => u.uuid === userUuid);
       if (!ziel) {
         return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
       }
 
-      const alleBenutzer = await usersApi.listUsers();
-      const aktiverSysadminAnzahl = alleBenutzer.filter(istAktiverSysadminKonto).length;
-      if (istAktiverSysadminKonto(ziel) && aktiverSysadminAnzahl <= 1) {
+      if (userUuid === ctx.user.uuid && patch.accountStatus === 'SUSPENDED') {
+        return fehler(409, 'Das eigene aktive Benutzerkonto kann nicht gesperrt werden.', 'SELF_SUSPEND_FORBIDDEN');
+      }
+
+      const aktiverSysadminAnzahl = alle.filter(istAktiverSysadminKonto).length;
+      const warAktiverSysadmin = istAktiverSysadminKonto(ziel);
+      const bleibtAktiverSysadmin = istAktiverSysadminKonto({
+        istSysadmin: patch.istSysadmin ?? ziel.istSysadmin,
+        accountStatus: patch.accountStatus ?? ziel.accountStatus ?? 'ACTIVE',
+      });
+
+      if (warAktiverSysadmin && !bleibtAktiverSysadmin && aktiverSysadminAnzahl <= 1) {
         return fehler(
           409,
-          'Der letzte aktive Sysadmin kann nicht gelöscht werden.',
-          'LAST_SYSADMIN_LOCKOUT'
+          'Der letzte aktive Sysadmin darf weder gesperrt noch herabgestuft werden.',
+          'LAST_SYSADMIN'
         );
       }
 
-      const geloescht = await usersApi.deleteUser(userUuid);
-      if (!geloescht) {
-        return fehler(404, 'Benutzerkonto konnte nicht gelöscht werden.', 'USER_NOT_FOUND');
+      try {
+        const aktualisiert = await usersScope.updateUser(userUuid, patch);
+        if (!aktualisiert) {
+          return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+        }
+        return json(200, { user: aktualisiert });
+      } catch (err) {
+        return mapCoreFehlerAntwort(err, 'Benutzerkonto konnte nicht aktualisiert werden.');
       }
-      return json(200, { ok: true, uuid: userUuid });
     }
 
-    return fehler(404, `Unbekannter Benutzerverwaltungs-Endpunkt: ${method} ${pfad}`);
-  }
+    if (req.method === 'DELETE') {
+      if (userUuid === ctx.user.uuid) {
+        return fehler(
+          409,
+          'Selbstlöschung ist blockiert. Ein anderer Sysadmin muss dieses Konto entfernen.',
+          'SELF_DELETE_FORBIDDEN'
+        );
+      }
 
-  // ==========================================================================
-  // B. Vereins-Metadaten & Anlage (`core:org-manage`)
-  // ==========================================================================
+      const alle = await usersScope.listUsers();
+      const ziel = alle.find((u) => u.uuid === userUuid);
+      if (!ziel) {
+        return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+      }
+      const aktiverSysadminAnzahl = alle.filter(istAktiverSysadminKonto).length;
+      if (istAktiverSysadminKonto(ziel) && aktiverSysadminAnzahl <= 1) {
+        return fehler(409, 'Der letzte aktive Sysadmin kann nicht gelöscht werden.', 'LAST_SYSADMIN');
+      }
 
-  if (!ctx.hasApprovedCapability('core:org-manage') || !ctx.coreAdmin?.org) {
-    return fehler(
-      403,
-      'Privilegierte Capability "core:org-manage" ist für org-admin nicht freigegeben.',
-      'CAPABILITY_MISSING'
-    );
-  }
-
-  const org = ctx.coreAdmin.org;
-
-  // GET /system/clubs — Strikt Metadaten-only (#23)
-  if (method === 'GET' && pfad === '/clubs') {
-    const clubs = await org.listClubs();
-    const ergebnis: SystemClubMetadatenDTO[] = [];
-    for (const club of clubs) {
-      const teams = await org.listTeams(club.id, { includeArchived: true });
-      ergebnis.push(baueSystemClubMetadaten(club, teams));
+      try {
+        const geloescht = await usersScope.deleteUser(userUuid);
+        if (!geloescht) {
+          return fehler(404, 'Benutzerkonto nicht gefunden.', 'USER_NOT_FOUND');
+        }
+        return json(200, { deleted: true, userUuid });
+      } catch (err) {
+        return mapCoreFehlerAntwort(err, 'Benutzerkonto konnte nicht gelöscht werden.');
+      }
     }
-    return json(200, { clubs: ergebnis });
   }
 
-  // POST /system/clubs — Neuen Verein anlegen & optional ersten CLUB_ADMIN zuordnen (#23)
-  if (method === 'POST' && pfad === '/clubs') {
-    const body = leseObjektBody(req.body);
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (name.length < 2 || name.length > 90) {
-      return fehler(400, 'Vereinsname muss zwischen 2 und 90 Zeichen lang sein.', 'INVALID_NAME');
-    }
-
-    const rawSlug =
-      typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : name;
-    const slug = normalisiereSlug(rawSlug);
-    if (!istGueltigerSlug(slug)) {
+  // --- DSGVO-Nutzungsstatistiken (k-anonymisiert, core:analytics-read) ---
+  if (req.method === 'GET' && pfad === '/analytics') {
+    if (!analyticsScope) {
       return fehler(
-        400,
-        'Vereins-Slug muss 3–48 Zeichen lang sein (nur a-z, 0-9 und Bindestrich).',
-        'INVALID_SLUG'
+        403,
+        'Capability "core:analytics-read" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
       );
     }
+    const standard = berechneStandardDatumsbereich(30);
+    const fromDate =
+      typeof req.query.fromDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.fromDate)
+        ? req.query.fromDate
+        : standard.fromDate;
+    const toDate =
+      typeof req.query.toDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.toDate)
+        ? req.query.toDate
+        : standard.toDate;
+    const scopeKey =
+      typeof req.query.scopeKey === 'string' && req.query.scopeKey.trim()
+        ? req.query.scopeKey.trim()
+        : 'all';
+    const pluginId =
+      typeof req.query.pluginId === 'string' && req.query.pluginId.trim()
+        ? req.query.pluginId.trim()
+        : 'all';
 
-    const bestehende = await org.listClubs();
-    if (bestehende.some((c) => c.slug.toLowerCase() === slug)) {
-      return fehler(409, `Ein Verein mit dem Slug "${slug}" existiert bereits.`, 'SLUG_CONFLICT');
-    }
+    try {
+      const [alleRollups, gefilterteRollups, analyticsEnabled] = await Promise.all([
+        analyticsScope.queryRollups({ fromDate, toDate }),
+        analyticsScope.queryRollups({
+          fromDate,
+          toDate,
+          scopeKey: scopeKey === 'all' ? undefined : scopeKey,
+          pluginId: pluginId === 'all' ? undefined : pluginId,
+        }),
+        typeof analyticsScope.getAnalyticsEnabled === 'function'
+          ? analyticsScope.getAnalyticsEnabled()
+          : Promise.resolve(null),
+      ]);
 
-    // Erst-Admin vorab validieren, bevor der Verein angelegt wird
-    const initialAdminRaw =
-      body.initialAdmin && typeof body.initialAdmin === 'object'
-        ? (body.initialAdmin as Record<string, unknown>)
-        : null;
+      const verfuegbareScopes: SystemAnalyticsScopeOptionDTO[] = [
+        { scopeKey: 'all', label: 'Alle Bereiche' },
+        { scopeKey: 'global', label: 'Gesamtsystem (global)' },
+      ];
+      const scopeSet = new Set(['all', 'global']);
 
-    let adminModus: 'none' | 'existing' | 'new' = 'none';
-    let existingUserUuid = '';
-    let newAdminInput: {
-      benutzername: string;
-      vollerName: string;
-      email: string;
-      passwort: string;
-    } | null = null;
-
-    if (initialAdminRaw) {
-      const modus = typeof initialAdminRaw.mode === 'string' ? initialAdminRaw.mode : 'none';
-      if (modus === 'existing') {
-        adminModus = 'existing';
-        existingUserUuid =
-          typeof initialAdminRaw.userUuid === 'string' ? initialAdminRaw.userUuid.trim() : '';
-        if (!existingUserUuid) {
-          return fehler(400, 'Bitte einen bestehenden Benutzer als Vereinsadmin auswählen.');
-        }
-        if (!ctx.hasApprovedCapability('core:users-manage') || !ctx.coreAdmin.users) {
-          return fehler(403, 'Capability "core:users-manage" fehlt für Benutzerzuordnung.');
-        }
-        const gefunden = await ctx.coreAdmin.users.findUser(existingUserUuid);
-        if (!gefunden) {
-          return fehler(404, 'Ausgewählter Benutzer für Vereinsadmin wurde nicht gefunden.');
-        }
-      } else if (modus === 'new') {
-        adminModus = 'new';
-        if (!ctx.hasApprovedCapability('core:users-manage') || !ctx.coreAdmin.users) {
-          return fehler(403, 'Capability "core:users-manage" fehlt zum Anlegen eines Benutzers.');
-        }
-        const benutzername =
-          typeof initialAdminRaw.benutzername === 'string'
-            ? initialAdminRaw.benutzername.trim().toLowerCase()
-            : '';
-        const vollerName =
-          typeof initialAdminRaw.vollerName === 'string'
-            ? initialAdminRaw.vollerName.trim()
-            : '';
-        const email =
-          typeof initialAdminRaw.email === 'string'
-            ? initialAdminRaw.email.trim().toLowerCase()
-            : '';
-        const passwort =
-          typeof initialAdminRaw.passwort === 'string' ? initialAdminRaw.passwort : '';
-
-        if (!/^[a-z0-9._-]{3,40}$/.test(benutzername)) {
-          return fehler(
-            400,
-            'Benutzername des Erst-Admins muss 3–40 Zeichen (a-z, 0-9, ., _, -) enthalten.'
-          );
-        }
-        if (vollerName.length < 2 || vollerName.length > 80) {
-          return fehler(400, 'Bitte den vollständigen Namen des Erst-Admins angeben.');
-        }
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          return fehler(400, 'Bitte eine gültige E-Mail-Adresse für den Erst-Admin angeben.');
-        }
-        if (passwort.length < 8) {
-          return fehler(400, 'Das Initialpasswort muss mindestens 8 Zeichen lang sein.');
-        }
-        newAdminInput = { benutzername, vollerName, email, passwort };
-      }
-    }
-
-    const sichereMetadaten: Record<string, unknown> = {};
-    if (typeof body.sportart === 'string' && body.sportart.trim()) {
-      sichereMetadaten.sportart = body.sportart.trim().slice(0, 60);
-    }
-    if (typeof body.region === 'string' && body.region.trim()) {
-      sichereMetadaten.region = body.region.trim().slice(0, 60);
-    }
-
-    const neuerClub = await org.createClub({
-      slug,
-      name,
-      metadata: sichereMetadaten,
-    });
-
-    let zugeordneterAdmin: {
-      uuid: string;
-      benutzername: string;
-      vollerName: string;
-      email: string;
-      neuAngelegt: boolean;
-    } | null = null;
-
-    if (adminModus === 'existing' && ctx.coreAdmin.users) {
-      const user = await ctx.coreAdmin.users.findUser(existingUserUuid);
-      if (user) {
-        await org.upsertClubMembership({
-          userUuid: user.uuid,
-          clubId: neuerClub.id,
-          rolle: 'CLUB_ADMIN',
-          status: 'ACTIVE',
+      if (org) {
+        const roots = await org.listSpaces({
+          parentSpaceId: null,
+          includeArchived: true,
+          includeLocked: true,
         });
-        zugeordneterAdmin = {
-          uuid: user.uuid,
-          benutzername: user.benutzername,
-          vollerName: user.vollerName,
-          email: user.email,
-          neuAngelegt: false,
-        };
+        for (const root of roots) {
+          const key = `space:${root.id}`;
+          if (!scopeSet.has(key)) {
+            scopeSet.add(key);
+            verfuegbareScopes.push({ scopeKey: key, label: root.name });
+          }
+        }
       }
-    } else if (adminModus === 'new' && newAdminInput && ctx.coreAdmin.users) {
-      const created = await ctx.coreAdmin.users.createUser({
-        benutzername: newAdminInput.benutzername,
-        vollerName: newAdminInput.vollerName,
-        email: newAdminInput.email,
-        passwort: newAdminInput.passwort,
-        istSysadmin: false,
-      });
-      await org.upsertClubMembership({
-        userUuid: created.uuid,
-        clubId: neuerClub.id,
-        rolle: 'CLUB_ADMIN',
-        status: 'ACTIVE',
-      });
-      zugeordneterAdmin = {
-        uuid: created.uuid,
-        benutzername: created.benutzername,
-        vollerName: created.vollerName,
-        email: created.email,
-        neuAngelegt: true,
-      };
-    }
+      for (const r of alleRollups) {
+        if (!scopeSet.has(r.scopeKey)) {
+          scopeSet.add(r.scopeKey);
+          verfuegbareScopes.push({ scopeKey: r.scopeKey, label: r.scopeKey });
+        }
+      }
 
-    return json(201, {
-      club: baueSystemClubMetadaten(neuerClub, []),
-      initialAdmin: zugeordneterAdmin,
-    });
+      const pluginSet = new Set<string>();
+      for (const r of alleRollups) {
+        pluginSet.add(r.pluginId);
+      }
+
+      // Verteidigung in Tiefe: k < 5 immer unterdrücken, selbst wenn ein älterer Mock rohe Zahlen liefert
+      const normalisierteRollups = gefilterteRollups
+        .map((r) => {
+          const suppressed =
+            r.suppressed || r.uniqueActors === null || (typeof r.uniqueActors === 'number' && r.uniqueActors < 5);
+          return {
+            ...r,
+            suppressed,
+            uniqueActors: suppressed ? null : r.uniqueActors,
+          };
+        })
+        .sort((a, b) =>
+          b.bucketDate !== a.bucketDate
+            ? b.bucketDate.localeCompare(a.bucketDate)
+            : b.eventCount - a.eventCount
+        );
+
+      const gesamtEreignisse = normalisierteRollups.reduce((acc, r) => acc + r.eventCount, 0);
+      const unterdrueckteZeilen = normalisierteRollups.filter((r) => r.suppressed).length;
+
+      return json(200, {
+        fromDate,
+        toDate,
+        scopeKey,
+        pluginId,
+        analyticsEnabled,
+        kannToggleSteuern: typeof analyticsScope.setAnalyticsEnabled === 'function',
+        rollups: normalisierteRollups,
+        gesamtEreignisse,
+        unterdrueckteZeilen,
+        verfuegbareScopes,
+        verfuegbarePlugins: Array.from(pluginSet).sort(),
+      });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Nutzungsstatistiken konnten nicht geladen werden.');
+    }
   }
 
-  return fehler(404, `Unbekannter System-Endpunkt: ${method} ${pfad}`);
+  if (req.method === 'PUT' && pfad === '/analytics/enabled') {
+    if (!analyticsScope) {
+      return fehler(
+        403,
+        'Capability "core:analytics-read" ist für org-admin nicht freigegeben.',
+        'CAPABILITY_REQUIRED'
+      );
+    }
+    if (typeof analyticsScope.setAnalyticsEnabled !== 'function') {
+      return fehler(
+        501,
+        'Dieser Core-Stand steuert den Analytics-Schalter ausschließlich über die Core-Systemeinstellungen.',
+        'NOT_SUPPORTED'
+      );
+    }
+    const body = leseObjektBody(req.body);
+    if (typeof body.enabled !== 'boolean') {
+      return fehler(400, 'enabled muss ein Boolean-Wert sein.', 'VALIDATION_ERROR');
+    }
+    try {
+      const enabled = await analyticsScope.setAnalyticsEnabled(body.enabled);
+      return json(200, { enabled });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Analytics-Einstellung konnte nicht aktualisiert werden.');
+    }
+  }
+
+  return fehler(404, `Unbekannte System-Route: ${req.method} ${pfad}`, 'NOT_FOUND');
 }
 
-async function handleClubScope(
+async function handleSpaceScope(
   req: PluginBackendAnfrage,
   ctx: PluginBackendKontext,
   pfad: string
 ): Promise<PluginBackendAntwort> {
-  const clubId = req.params.clubId || ctx.club?.id || '';
-  if (!clubId) {
-    return fehler(400, 'Vereins-ID (clubId) fehlt im Anfragekontext.');
-  }
-
-  if (ctx.club && ctx.club.id !== clubId && !ctx.user.istSysadmin) {
-    return fehler(403, 'Mandantengrenze verletzt: Kein Zugriff auf fremden Verein.');
-  }
-
-  if (!ctx.hasApprovedCapability('core:org-manage') || !ctx.coreAdmin?.org) {
+  const org = ctx.coreAdmin?.org;
+  if (!org) {
     return fehler(
       403,
-      'Privilegierte Capability "core:org-manage" ist nicht freigegeben oder für diese Rolle nicht verfügbar.',
-      'CAPABILITY_MISSING'
+      'Capability "core:org-manage" ist für org-admin nicht freigegeben.',
+      'CAPABILITY_REQUIRED'
+    );
+  }
+  if (!ctx.space) {
+    return fehler(400, 'Kein Space-Kontext für diese Anfrage vorhanden.', 'SPACE_REQUIRED');
+  }
+  if (!istSpaceAdminKontext(ctx)) {
+    return fehler(
+      403,
+      'Nur Space-Administratoren dürfen die Space-Einstellungen verwalten.',
+      'FORBIDDEN'
     );
   }
 
-  const org = ctx.coreAdmin.org;
-  const method = req.method.toUpperCase();
-  const rechte = await ermittleVereinBerechtigung(clubId, ctx);
-  const istTeamAdminIrgendwo = rechte.istClubAdmin || rechte.verwalteteTeamIds.size > 0;
+  const aktuellerSpace = ctx.space;
+  const alleBaumSpaces = await ladeBaumFuerRoot(org, aktuellerSpace.rootSpaceId);
+  const baumById = new Map(alleBaumSpaces.map((s) => [s.id, s]));
+  // Immer den aktuellsten Space-Datensatz aus dem Baum verwenden (z. B. nach Statuswechsel)
+  const space = baumById.get(aktuellerSpace.id) ?? aktuellerSpace;
+  const isReadOnly =
+    ctx.isReadOnly || space.status === 'ARCHIVED' || space.status === 'LOCKED';
 
-  // ==========================================================================
-  // 1. Teams & Archivierung (#23, #25)
-  // ==========================================================================
+  // --- 1. Allgemein & Status ---
+  if (req.method === 'GET' && pfad === '/general') {
+    const parentSpace = space.parentSpaceId ? baumById.get(space.parentSpaceId) ?? null : null;
+    return json(200, {
+      space,
+      breadcrumbs: ctx.spaceBreadcrumbs,
+      effectiveRole: ctx.effectiveRole,
+      isReadOnly,
+      kannBearbeiten: !isReadOnly && istSpaceAdminKontext(ctx),
+      kannArchivieren: space.status !== 'LOCKED' && istSpaceAdminKontext(ctx),
+      parentSpaceName: parentSpace?.name ?? null,
+      storagePoolSourceName: loeseSpeicherPoolQuelle(space, baumById),
+    });
+  }
 
-  // GET /teams?includeArchived=true
-  if (method === 'GET' && pfad === '/teams') {
-    if (!istTeamAdminIrgendwo) {
-      return fehler(403, 'Nur Vereins- oder Team-Admins dürfen die Teamverwaltung öffnen.');
+  if (req.method === 'PATCH' && pfad === '/general') {
+    const sperre = pruefeSpaceSchreibzugriff(space, ctx);
+    if (sperre) return sperre;
+
+    const body = leseObjektBody(req.body);
+    const patch: {
+      name?: string;
+      kind?: SpaceKontext['kind'];
+      description?: string;
+      accentColor?: string;
+      visibility?: SpaceKontext['visibility'];
+      joinPolicy?: SpaceKontext['joinPolicy'];
+      memberListVisibility?: SpaceKontext['memberListVisibility'];
+      inheritParentAdmins?: boolean;
+    } = {};
+
+    if (body.name !== undefined) {
+      if (typeof body.name !== 'string' || body.name.trim().length < 2 || body.name.trim().length > 80) {
+        return fehler(400, 'Space-Name muss zwischen 2 und 80 Zeichen lang sein.', 'VALIDATION_ERROR');
+      }
+      patch.name = body.name.trim();
+    }
+    if (body.kind !== undefined) {
+      if (!istGueltigerSpaceKind(body.kind)) {
+        return fehler(400, 'Ungültige Space-Art.', 'VALIDATION_ERROR');
+      }
+      patch.kind = body.kind;
+    }
+    if (body.description !== undefined) {
+      if (typeof body.description !== 'string') {
+        return fehler(400, 'Beschreibung muss Text sein.', 'VALIDATION_ERROR');
+      }
+      patch.description = body.description.trim().slice(0, 400);
+    }
+    if (body.accentColor !== undefined) {
+      if (typeof body.accentColor !== 'string' || !istGueltigeHexFarbe(body.accentColor)) {
+        return fehler(400, 'Akzentfarbe muss ein gültiger Hex-Farbwert sein (z. B. #f59e0b).', 'VALIDATION_ERROR');
+      }
+      patch.accentColor = body.accentColor.trim();
+    }
+    if (body.visibility !== undefined) {
+      if (!istGueltigeSpaceVisibility(body.visibility)) {
+        return fehler(400, 'Ungültige Sichtbarkeit (private, org, public).', 'VALIDATION_ERROR');
+      }
+      patch.visibility = body.visibility;
+    }
+    if (body.joinPolicy !== undefined) {
+      if (!istGueltigeJoinPolicy(body.joinPolicy)) {
+        return fehler(400, 'Ungültige Beitrittsrichtlinie (invite_only, approval, open).', 'VALIDATION_ERROR');
+      }
+      patch.joinPolicy = body.joinPolicy;
+    }
+    if (body.memberListVisibility !== undefined) {
+      if (!istGueltigeMemberListVisibility(body.memberListVisibility)) {
+        return fehler(400, 'Ungültige Mitgliederlisten-Sichtbarkeit (members, admins_only).', 'VALIDATION_ERROR');
+      }
+      patch.memberListVisibility = body.memberListVisibility;
+    }
+    if (body.inheritParentAdmins !== undefined) {
+      if (typeof body.inheritParentAdmins !== 'boolean') {
+        return fehler(400, 'inheritParentAdmins muss ein Boolean-Wert sein.', 'VALIDATION_ERROR');
+      }
+      if (space.depth > 0) {
+        patch.inheritParentAdmins = body.inheritParentAdmins;
+      }
     }
 
-    const includeArchived = parseBoolQuery(req.query.includeArchived, true);
-    const teamsRoh = await org.listTeams(clubId, { includeArchived });
-    const gefiltert = rechte.istClubAdmin
-      ? teamsRoh
-      : teamsRoh.filter((t) => rechte.verwalteteTeamIds.has(t.id));
+    if (Object.keys(patch).length === 0) {
+      return fehler(400, 'Keine gültigen Änderungsfelder übermittelt.', 'VALIDATION_ERROR');
+    }
 
-    const eintraege: TeamUebersichtEintrag[] = [];
-    for (const team of gefiltert) {
-      const members = await org.listTeamMembers(team.id);
-      eintraege.push({
-        ...team,
-        mitgliederAnzahl: members.filter((m) => m.status === 'ACTIVE').length,
-        kannBearbeiten: rechte.istClubAdmin || rechte.verwalteteTeamIds.has(team.id),
+    try {
+      const aktualisiert = await org.updateSpace(space.id, patch);
+      if (!aktualisiert) {
+        return fehler(404, 'Space nicht gefunden.', 'SPACE_NOT_FOUND');
+      }
+      return json(200, { space: aktualisiert });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Space konnte nicht aktualisiert werden.');
+    }
+  }
+
+  if (req.method === 'PUT' && pfad === '/status') {
+    const body = leseObjektBody(req.body);
+    if (body.status !== 'ACTIVE' && body.status !== 'ARCHIVED') {
+      return fehler(400, 'Status muss ACTIVE oder ARCHIVED sein.', 'VALIDATION_ERROR');
+    }
+    const sperre = pruefeSpaceSchreibzugriff(space, ctx, {
+      erlaubeReaktivierung: body.status === 'ACTIVE' && space.status === 'ARCHIVED',
+    });
+    if (sperre) return sperre;
+
+    try {
+      const aktualisiert = await org.setSpaceStatus(space.id, body.status);
+      if (!aktualisiert) {
+        return fehler(404, 'Space nicht gefunden.', 'SPACE_NOT_FOUND');
+      }
+      return json(200, { space: aktualisiert });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Space-Status konnte nicht geändert werden.');
+    }
+  }
+
+  // --- 2. Unter-Spaces (Baum, Anlegen, Bearbeiten, Archivieren, Verschieben) ---
+  if (req.method === 'GET' && pfad === '/children') {
+    const includeArchived = parseBoolQuery(req.query.includeArchived, true);
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    const nachkommenIds = berechneNachkommenIds(alleBaumSpaces, space.id);
+
+    const kinder: UnterSpaceEintragDTO[] = [];
+    for (const s of alleBaumSpaces) {
+      if (!nachkommenIds.has(s.id)) continue;
+      if (!includeArchived && s.status === 'ARCHIVED') continue;
+
+      let mitgliederAnzahl = 0;
+      try {
+        const members = await org.listSpaceMembers(s.id);
+        mitgliederAnzahl = members.filter((m) => m.status === 'ACTIVE').length;
+      } catch {
+        mitgliederAnzahl = 0;
+      }
+
+      const direkteKinderAnzahl = alleBaumSpaces.filter((c) => c.parentSpaceId === s.id).length;
+      const teilbaumHoehe = berechneTeilbaumHoehe(alleBaumSpaces, s.id);
+      const istVerwaltet = verwalteteIds.has(s.id);
+
+      kinder.push({
+        ...s,
+        mitgliederAnzahl,
+        direkteKinderAnzahl,
+        teilbaumHoehe,
+        kannBearbeiten: istVerwaltet && s.status !== 'LOCKED' && !isReadOnly,
+        kannVerschieben: istVerwaltet && s.status !== 'LOCKED' && !isReadOnly,
       });
     }
 
+    kinder.sort((a, b) =>
+      a.depth !== b.depth ? a.depth - b.depth : a.name.localeCompare(b.name, 'de')
+    );
+
+    // Zulässige Verschiebe-Ziele innerhalb des verwalteten Teilbaums (aktueller Space + verwaltete Nachkommen mit Tiefe < 3)
+    const moeglicheVerschiebeZiele: VerschiebeZielDTO[] = [];
+    for (const kandidat of alleBaumSpaces) {
+      if (kandidat.depth >= 3) continue;
+      if (kandidat.status === 'LOCKED' || kandidat.status === 'ARCHIVED') continue;
+      const erlaubt = kandidat.id === space.id || verwalteteIds.has(kandidat.id);
+      if (!erlaubt) continue;
+      moeglicheVerschiebeZiele.push({
+        id: kandidat.id,
+        name: kandidat.name,
+        kind: kandidat.kind,
+        depth: kandidat.depth,
+        pfadLabel: bauePfadLabel(baumById, kandidat),
+      });
+    }
+    moeglicheVerschiebeZiele.sort((a, b) =>
+      a.depth !== b.depth ? a.depth - b.depth : a.pfadLabel.localeCompare(b.pfadLabel, 'de')
+    );
+
     return json(200, {
-      club: ctx.club,
-      teams: eintraege,
-      istClubAdmin: rechte.istClubAdmin,
-      verwalteteTeamIds: Array.from(rechte.verwalteteTeamIds),
+      space,
+      children: kinder,
+      maxDepth: 3,
+      kannUnterSpaceAnlegen: space.depth < 3 && !isReadOnly,
+      isReadOnly,
+      moeglicheVerschiebeZiele,
     });
   }
 
-  // POST /teams
-  if (method === 'POST' && pfad === '/teams') {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen neue Teams anlegen.');
-    }
+  if (req.method === 'POST' && pfad === '/children') {
+    const sperre = pruefeSpaceSchreibzugriff(space, ctx);
+    if (sperre) return sperre;
 
     const body = leseObjektBody(req.body);
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    if (name.length < 2 || name.length > 80) {
-      return fehler(400, 'Teamname muss zwischen 2 und 80 Zeichen lang sein.');
+    const parentSpaceId =
+      typeof body.parentSpaceId === 'string' && body.parentSpaceId.trim()
+        ? body.parentSpaceId.trim()
+        : space.id;
+
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    if (parentSpaceId !== space.id && !verwalteteIds.has(parentSpaceId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für den gewählten Eltern-Space.', 'FORBIDDEN');
     }
 
-    const rawSlug =
-      typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : name;
+    const parentSpace = baumById.get(parentSpaceId);
+    if (!parentSpace) {
+      return fehler(404, 'Eltern-Space nicht gefunden.', 'SPACE_NOT_FOUND');
+    }
+    const parentSperre = pruefeSpaceSchreibzugriff(parentSpace, ctx);
+    if (parentSperre) return parentSperre;
+
+    if (parentSpace.depth >= 3) {
+      return fehler(
+        409,
+        'Maximale Hierarchietiefe (Ebene 3) erreicht. Unter diesem Space können keine weiteren Unter-Spaces angelegt werden.',
+        'MAX_DEPTH_EXCEEDED'
+      );
+    }
+
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const rawSlug = typeof body.slug === 'string' && body.slug.trim() ? body.slug : name;
     const slug = normalisiereSlug(rawSlug);
-    if (!istGueltigerSlug(slug)) {
-      return fehler(400, 'Team-Slug muss 3–48 Zeichen lang sein (a-z, 0-9, Bindestrich).');
-    }
-
-    if (rechte.alleTeams.some((t) => t.slug.toLowerCase() === slug)) {
-      return fehler(409, `Ein Team mit dem Slug "${slug}" existiert bereits im Verein.`);
-    }
-
-    const akzentFarbe =
-      typeof body.akzentFarbe === 'string' && body.akzentFarbe.trim()
-        ? body.akzentFarbe.trim()
+    const kind = istGueltigerSpaceKind(body.kind) ? body.kind : 'team';
+    const description = typeof body.description === 'string' ? body.description.trim().slice(0, 400) : '';
+    const accentColor =
+      typeof body.accentColor === 'string' && istGueltigeHexFarbe(body.accentColor)
+        ? body.accentColor.trim()
         : '#f59e0b';
-    if (!istGueltigeHexFarbe(akzentFarbe)) {
-      return fehler(400, 'Akzentfarbe muss ein gültiger Hex-Farbwert sein (z. B. #f59e0b).');
-    }
+    const visibility = istGueltigeSpaceVisibility(body.visibility) ? body.visibility : 'private';
+    const joinPolicy = istGueltigeJoinPolicy(body.joinPolicy) ? body.joinPolicy : 'invite_only';
+    const inheritParentAdmins =
+      typeof body.inheritParentAdmins === 'boolean' ? body.inheritParentAdmins : true;
 
-    const metadata: Record<string, unknown> = {};
-    if (typeof body.saison === 'string' && body.saison.trim()) {
-      metadata.saison = body.saison.trim().slice(0, 40);
+    if (name.length < 2 || name.length > 80) {
+      return fehler(400, 'Name muss zwischen 2 und 80 Zeichen lang sein.', 'VALIDATION_ERROR');
     }
-    if (typeof body.altersklasse === 'string' && body.altersklasse.trim()) {
-      metadata.altersklasse = body.altersklasse.trim().slice(0, 40);
-    }
-    if (body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)) {
-      Object.assign(metadata, body.metadata);
-    }
-
-    const erstellt = await org.createTeam({
-      clubId,
-      slug,
-      name,
-      akzentFarbe,
-      metadata,
-    });
-    return json(201, { team: erstellt });
-  }
-
-  // POST /teams/:teamId/archive (#25)
-  const archiveMatch = pfad.match(/^\/teams\/([^/]+)\/archive$/);
-  if (method === 'POST' && archiveMatch) {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Teams archivieren.');
-    }
-    const teamId = decodeURIComponent(archiveMatch[1]);
-    const team = rechte.alleTeams.find((t) => t.id === teamId);
-    if (!team) {
-      return fehler(404, 'Team nicht in diesem Verein gefunden.');
-    }
-    const aktualisiert = await org.setTeamStatus(teamId, 'ARCHIVED');
-    return json(200, { team: aktualisiert });
-  }
-
-  // POST /teams/:teamId/restore (#25)
-  const restoreMatch = pfad.match(/^\/teams\/([^/]+)\/restore$/);
-  if (method === 'POST' && restoreMatch) {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Teams reaktivieren.');
-    }
-    const teamId = decodeURIComponent(restoreMatch[1]);
-    const team = rechte.alleTeams.find((t) => t.id === teamId);
-    if (!team) {
-      return fehler(404, 'Team nicht in diesem Verein gefunden.');
-    }
-    const aktualisiert = await org.setTeamStatus(teamId, 'ACTIVE');
-    return json(200, { team: aktualisiert });
-  }
-
-  // PATCH /teams/:teamId
-  const patchTeamMatch = pfad.match(/^\/teams\/([^/]+)$/);
-  if (method === 'PATCH' && patchTeamMatch) {
-    const teamId = decodeURIComponent(patchTeamMatch[1]);
-    const team = rechte.alleTeams.find((t) => t.id === teamId);
-    if (!team) {
-      return fehler(404, 'Team nicht in diesem Verein gefunden.');
-    }
-    if (!rechte.istClubAdmin && !rechte.verwalteteTeamIds.has(teamId)) {
+    if (!istGueltigerSlug(slug)) {
       return fehler(
-        403,
-        'Team-Admins dürfen ausschließlich Teams bearbeiten, für die sie TEAM_ADMIN sind.'
+        400,
+        'Slug darf nur Kleinbuchstaben, Ziffern und Bindestriche enthalten (3–48 Zeichen).',
+        'VALIDATION_ERROR'
       );
     }
 
-    const body = leseObjektBody(req.body);
-    const patch: { name?: string; akzentFarbe?: string; metadata?: Record<string, unknown> } = {};
-
-    if (body.name !== undefined) {
-      const name = typeof body.name === 'string' ? body.name.trim() : '';
-      if (name.length < 2 || name.length > 80) {
-        return fehler(400, 'Teamname muss zwischen 2 und 80 Zeichen lang sein.');
-      }
-      patch.name = name;
-    }
-
-    if (body.akzentFarbe !== undefined) {
-      const farbe = typeof body.akzentFarbe === 'string' ? body.akzentFarbe.trim() : '';
-      if (!istGueltigeHexFarbe(farbe)) {
-        return fehler(400, 'Akzentfarbe muss ein gültiger Hex-Farbwert sein (z. B. #f59e0b).');
-      }
-      patch.akzentFarbe = farbe;
-    }
-
-    if (
-      body.metadata !== undefined &&
-      typeof body.metadata === 'object' &&
-      body.metadata !== null &&
-      !Array.isArray(body.metadata)
-    ) {
-      patch.metadata = {
-        ...team.metadata,
-        ...(body.metadata as Record<string, unknown>),
-      };
-    }
-
-    const aktualisiert = await org.updateTeam(teamId, patch);
-    if (!aktualisiert) {
-      return fehler(404, 'Team nicht gefunden.');
-    }
-    return json(200, { team: aktualisiert });
-  }
-
-  // ==========================================================================
-  // 2. Zentrale Vereinsmitglieder & Team-Zuweisungen (#26)
-  // ==========================================================================
-
-  // GET /members
-  if (method === 'GET' && pfad === '/members') {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen die zentrale Vereins-Mitgliederliste einsehen.');
-    }
-
-    const includeSuspended = parseBoolQuery(req.query.includeSuspended, false);
-    const alleClubMembers = await org.listClubMembers(clubId);
-    const clubMembers = includeSuspended
-      ? alleClubMembers
-      : alleClubMembers.filter((m) => m.status !== 'SUSPENDED');
-
-    const teamMap = new Map<string, TeamKontext>();
-    for (const t of rechte.alleTeams) {
-      teamMap.set(t.id, t);
-    }
-
-    const zuordnungenProUser = new Map<string, ClubMitgliedMitTeamsDTO['teams']>();
-    for (const team of rechte.alleTeams) {
-      const tmListe = await org.listTeamMembers(team.id);
-      for (const tm of tmListe) {
-        if (!includeSuspended && tm.status === 'SUSPENDED') continue;
-        const ziel = zuordnungenProUser.get(tm.userUuid) ?? [];
-        ziel.push(teileTeamMitgliedschaft(tm, team));
-        zuordnungenProUser.set(tm.userUuid, ziel);
-      }
-    }
-
-    const aktiveClubAdmins = alleClubMembers.filter(
-      (m) => m.rolle === 'CLUB_ADMIN' && m.status === 'ACTIVE'
-    );
-    const aktiverClubAdminAnzahl = aktiveClubAdmins.length;
-
-    const members: ClubMitgliedMitTeamsDTO[] = clubMembers.map((cm) => ({
-      mitgliedschaft: {
-        id: cm.id,
-        userUuid: cm.userUuid,
-        clubId: cm.clubId,
-        rolle: cm.rolle,
-        status: cm.status,
-        beigetretenAm: cm.beigetretenAm,
-      },
-      user: {
-        uuid: cm.user.uuid,
-        benutzername: cm.user.benutzername,
-        vollerName: cm.user.vollerName,
-        email: cm.user.email,
-        erstelltAm: cm.user.erstelltAm,
-      },
-      teams: (zuordnungenProUser.get(cm.userUuid) ?? []).sort((a, b) =>
-        a.teamName.localeCompare(b.teamName, 'de')
-      ),
-      istLetzterAktiverClubAdmin:
-        cm.rolle === 'CLUB_ADMIN' && cm.status === 'ACTIVE' && aktiverClubAdminAnzahl <= 1,
-    }));
-
-    return json(200, {
-      clubId,
-      aktiverClubAdminAnzahl,
-      members,
-      teams: Array.from(teamMap.values()),
-      unterstuetztDirekteEntfernung: Boolean(org.removeClubMembership),
-    });
-  }
-
-  // PUT /members/:userUuid — Club-Rolle ändern inkl. Lockout-Schutz (Blueprint §5)
-  const memberRoleMatch = pfad.match(/^\/members\/([^/]+)$/);
-  if (method === 'PUT' && memberRoleMatch) {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Vereinsrollen ändern.');
-    }
-
-    const userUuid = decodeURIComponent(memberRoleMatch[1]);
-    const body = leseObjektBody(req.body);
-    const neueRolle = normalisiereClubRolle(body.rolle);
-    if (!neueRolle) {
-      return fehler(400, 'Ungültige Vereinsrolle. Erlaubt: CLUB_ADMIN oder CLUB_MEMBER.');
-    }
-
-    const neuerStatus =
-      body.status !== undefined
-        ? istGueltigerMitgliedschaftStatus(body.status)
-          ? body.status
-          : null
-        : 'ACTIVE';
-    if (!neuerStatus) {
-      return fehler(400, 'Ungültiger Mitgliedschaftsstatus.');
-    }
-
-    const clubMembers = await org.listClubMembers(clubId);
-    const zielMitglied = clubMembers.find((m) => m.userUuid === userUuid);
-    if (!zielMitglied) {
-      return fehler(404, 'Vereinsmitglied nicht gefunden.');
-    }
-
-    const aktiveClubAdmins = clubMembers.filter(
-      (m) => m.rolle === 'CLUB_ADMIN' && m.status === 'ACTIVE'
-    );
-    const istAktuellAktiverAdmin =
-      zielMitglied.rolle === 'CLUB_ADMIN' && zielMitglied.status === 'ACTIVE';
-    const bleibtAktiverAdmin = neueRolle === 'CLUB_ADMIN' && neuerStatus === 'ACTIVE';
-
-    if (istAktuellAktiverAdmin && !bleibtAktiverAdmin && aktiveClubAdmins.length <= 1) {
+    const geschwister = alleBaumSpaces.filter((s) => s.parentSpaceId === parentSpaceId);
+    if (geschwister.some((s) => s.slug.toLowerCase() === slug.toLowerCase())) {
       return fehler(
         409,
-        'Der letzte aktive Vereinsadmin kann nicht herabgestuft oder gesperrt werden (Lockout-Schutz).',
-        'LAST_CLUB_ADMIN_LOCKOUT'
+        `Ein Unter-Space mit dem Slug "${slug}" existiert auf dieser Ebene bereits.`,
+        'DUPLICATE_SLUG'
       );
     }
 
-    const gespeichert = await org.upsertClubMembership({
-      userUuid,
-      clubId,
-      rolle: neueRolle,
-      status: neuerStatus,
-    });
-    return json(200, { mitgliedschaft: gespeichert });
-  }
-
-  // DELETE /members/:userUuid — Mitgliedschaft aus Verein (+ Vereinsteams) entfernen; Benutzerkonto bleibt autark (#2)
-  if (method === 'DELETE' && memberRoleMatch) {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Mitglieder aus dem Verein entfernen.');
-    }
-
-    const userUuid = decodeURIComponent(memberRoleMatch[1]);
-    const clubMembers = await org.listClubMembers(clubId);
-    const zielMitglied = clubMembers.find(
-      (m) => m.userUuid === userUuid && m.status !== 'SUSPENDED'
-    );
-    if (!zielMitglied) {
-      return fehler(404, 'Aktives Vereinsmitglied nicht gefunden.');
-    }
-
-    const aktiveClubAdmins = clubMembers.filter(
-      (m) => m.rolle === 'CLUB_ADMIN' && m.status === 'ACTIVE'
-    );
-    if (
-      zielMitglied.rolle === 'CLUB_ADMIN' &&
-      zielMitglied.status === 'ACTIVE' &&
-      aktiveClubAdmins.length <= 1
-    ) {
-      return fehler(
-        409,
-        'Der letzte aktive Vereinsadmin kann nicht aus dem Verein entfernt werden (Lockout-Schutz).',
-        'LAST_CLUB_ADMIN_LOCKOUT'
-      );
-    }
-
-    if (org.removeClubMembership) {
-      const entfernt = await org.removeClubMembership(clubId, userUuid);
-      if (!entfernt) {
-        return fehler(404, 'Vereinsmitgliedschaft konnte nicht entfernt werden.');
-      }
-      return json(200, { ok: true, mode: 'removed', clubId, userUuid });
-    }
-
-    // Fallback solange Core removeClubMembership noch nicht anbietet:
-    // Team-Zuordnungen im Verein + Vereinsmitgliedschaft auf SUSPENDED setzen (User-Konto bleibt unberührt).
-    for (const team of rechte.alleTeams) {
-      const tmListe = await org.listTeamMembers(team.id);
-      const tm = tmListe.find((m) => m.userUuid === userUuid && m.status !== 'SUSPENDED');
-      if (tm) {
-        await org.upsertTeamMembership({
-          userUuid,
-          teamId: team.id,
-          rolle: tm.rolle,
-          groups: [],
-          status: 'SUSPENDED',
-        });
-      }
-    }
-    await org.upsertClubMembership({
-      userUuid,
-      clubId,
-      rolle: 'CLUB_MEMBER',
-      status: 'SUSPENDED',
-    });
-    return json(200, { ok: true, mode: 'suspended', clubId, userUuid });
-  }
-
-  // GET /team-members — Team-Kader für TEAM_ADMIN (nur eigene Teams) oder CLUB_ADMIN (#2)
-  if (method === 'GET' && pfad === '/team-members') {
-    if (!istTeamAdminIrgendwo) {
-      return fehler(403, 'Nur Vereins- oder Team-Admins dürfen Teammitglieder verwalten.');
-    }
-
-    const includeSuspended = parseBoolQuery(req.query.includeSuspended, false);
-    const sichtbareTeams = rechte.istClubAdmin
-      ? rechte.alleTeams
-      : rechte.alleTeams.filter((t) => rechte.verwalteteTeamIds.has(t.id));
-
-    const membersByTeam: Record<string, TeamMitgliedEintragDTO[]> = {};
-    for (const team of sichtbareTeams) {
-      const liste = await org.listTeamMembers(team.id);
-      membersByTeam[team.id] = liste
-        .filter((m) => includeSuspended || m.status !== 'SUSPENDED')
-        .map((m) => ({
-          id: m.id,
-          userUuid: m.userUuid,
-          teamId: m.teamId,
-          rolle: m.rolle,
-          groups: [...m.groups],
-          status: m.status,
-          beigetretenAm: m.beigetretenAm,
-          user: {
-            uuid: m.user.uuid,
-            benutzername: m.user.benutzername,
-            vollerName: m.user.vollerName,
-            email: m.user.email,
-          },
-        }))
-        .sort((a, b) => a.user.vollerName.localeCompare(b.user.vollerName, 'de'));
-    }
-
-    return json(200, {
-      clubId,
-      istClubAdmin: rechte.istClubAdmin,
-      teams: sichtbareTeams,
-      membersByTeam,
-      unterstuetztDirekteEntfernung: Boolean(org.removeTeamMembership),
-    });
-  }
-
-  // PUT /teams/:teamId/members/:userUuid — Bestehendes Vereinsmitglied direkt Team + groups[] zuweisen (#26)
-  const teamMemberMatch = pfad.match(/^\/teams\/([^/]+)\/members\/([^/]+)$/);
-  if (method === 'PUT' && teamMemberMatch) {
-    const teamId = decodeURIComponent(teamMemberMatch[1]);
-    const userUuid = decodeURIComponent(teamMemberMatch[2]);
-
-    const team = rechte.alleTeams.find((t) => t.id === teamId);
-    if (!team) {
-      return fehler(404, 'Team nicht in diesem Verein gefunden.');
-    }
-
-    if (!rechte.istClubAdmin && !rechte.verwalteteTeamIds.has(teamId)) {
-      return fehler(
-        403,
-        'Team-Admins dürfen ausschließlich Mitglieder in Teams verwalten, für die sie TEAM_ADMIN sind.'
-      );
-    }
-
-    if (team.status === 'ARCHIVED') {
-      return fehler(
-        409,
-        'Archivierte Teams befinden sich im Lesemodus. Bitte zuerst reaktivieren.',
-        'TEAM_ARCHIVED'
-      );
-    }
-
-    const body = leseObjektBody(req.body);
-    if (!istGueltigeTeamRolle(body.rolle)) {
-      return fehler(400, 'Ungültige Teamrolle. Erlaubt: TEAM_ADMIN, STAFF oder MEMBER.');
-    }
-
-    const status =
-      body.status !== undefined
-        ? istGueltigerMitgliedschaftStatus(body.status)
-          ? body.status
-          : null
-        : 'ACTIVE';
-    if (!status) {
-      return fehler(400, 'Ungültiger Mitgliedschaftsstatus.');
-    }
-
-    // Sicherstellen, dass der Benutzer Mitglied dieses Vereins ist
-    if (rechte.istClubAdmin) {
-      const clubMembers = await org.listClubMembers(clubId);
-      const imVerein = clubMembers.some((m) => m.userUuid === userUuid && m.status === 'ACTIVE');
-      if (!imVerein) {
-        return fehler(
-          404,
-          'Benutzer ist kein aktives Mitglied dieses Vereins und muss zuerst eingeladen werden.'
-        );
-      }
-    }
-
-    const groups = bereinigeGruppen(body.groups);
-    const gespeichert = await org.upsertTeamMembership({
-      userUuid,
-      teamId,
-      rolle: body.rolle,
-      groups,
-      status,
-    });
-    return json(200, { teamMitgliedschaft: gespeichert });
-  }
-
-  // DELETE /teams/:teamId/members/:userUuid — Mitglied aus Team entfernen; Vereinsmitgliedschaft & User-Konto bleiben erhalten (#2)
-  if (method === 'DELETE' && teamMemberMatch) {
-    const teamId = decodeURIComponent(teamMemberMatch[1]);
-    const userUuid = decodeURIComponent(teamMemberMatch[2]);
-
-    const team = rechte.alleTeams.find((t) => t.id === teamId);
-    if (!team) {
-      return fehler(404, 'Team nicht in diesem Verein gefunden.');
-    }
-
-    if (!rechte.istClubAdmin && !rechte.verwalteteTeamIds.has(teamId)) {
-      return fehler(
-        403,
-        'Team-Admins dürfen ausschließlich Mitglieder aus Teams entfernen, für die sie TEAM_ADMIN sind.'
-      );
-    }
-
-    if (team.status === 'ARCHIVED') {
-      return fehler(
-        409,
-        'Archivierte Teams befinden sich im Lesemodus. Bitte zuerst reaktivieren.',
-        'TEAM_ARCHIVED'
-      );
-    }
-
-    const tmListe = await org.listTeamMembers(teamId);
-    const ziel = tmListe.find((m) => m.userUuid === userUuid && m.status !== 'SUSPENDED');
-    if (!ziel) {
-      return fehler(404, 'Aktives Teammitglied nicht gefunden.');
-    }
-
-    if (org.removeTeamMembership) {
-      const entfernt = await org.removeTeamMembership(teamId, userUuid);
-      if (!entfernt) {
-        return fehler(404, 'Teammitgliedschaft konnte nicht entfernt werden.');
-      }
-      return json(200, { ok: true, mode: 'removed', teamId, userUuid });
-    }
-
-    await org.upsertTeamMembership({
-      userUuid,
-      teamId,
-      rolle: ziel.rolle,
-      groups: [],
-      status: 'SUSPENDED',
-    });
-    return json(200, { ok: true, mode: 'suspended', teamId, userUuid });
-  }
-
-  // ==========================================================================
-  // 3. Sportartagnostische Gruppen-/Tag-Vorlagen (`plugin_org_admin.group_templates`)
-  // ==========================================================================
-
-  if (method === 'GET' && pfad === '/group-templates') {
-    if (!istTeamAdminIrgendwo) {
-      return fehler(403, 'Keine Berechtigung zum Abrufen von Gruppenvorlagen.');
-    }
-    const eigene: GruppenVorlageDTO[] = [];
     try {
-      const res = await ctx.db.query<GroupTemplateRow>(
-        `SELECT id, club_id, name, groups_json, created_at
-         FROM group_templates
-         WHERE club_id = $1
-         ORDER BY created_at DESC`,
-        [clubId]
+      const neu = await org.createSpace({
+        parentSpaceId,
+        slug,
+        name,
+        kind,
+        description,
+        accentColor,
+        visibility,
+        joinPolicy,
+        inheritParentAdmins,
+        storageMode: 'inherit_parent',
+      });
+      return json(201, { space: neu });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Unter-Space konnte nicht angelegt werden.');
+    }
+  }
+
+  const childMoveMatch = pfad.match(/^\/children\/([^/]+)\/move$/);
+  if (req.method === 'POST' && childMoveMatch) {
+    const childId = decodeURIComponent(childMoveMatch[1]);
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    if (!verwalteteIds.has(childId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für diesen Unter-Space.', 'FORBIDDEN');
+    }
+    const zielKind = baumById.get(childId);
+    if (!zielKind) {
+      return fehler(404, 'Unter-Space nicht gefunden.', 'SPACE_NOT_FOUND');
+    }
+    const sperre = pruefeSpaceSchreibzugriff(zielKind, ctx);
+    if (sperre) return sperre;
+
+    const body = leseObjektBody(req.body);
+    const newParentSpaceId =
+      typeof body.newParentSpaceId === 'string' && body.newParentSpaceId.trim()
+        ? body.newParentSpaceId.trim()
+        : null;
+
+    if (!newParentSpaceId) {
+      return fehler(400, 'Bitte einen gültigen Ziel-Eltern-Space angeben.', 'VALIDATION_ERROR');
+    }
+    if (newParentSpaceId === childId) {
+      return fehler(409, 'Ein Space kann nicht in sich selbst verschoben werden.', 'CYCLE_DETECTED');
+    }
+    if (newParentSpaceId !== space.id && !verwalteteIds.has(newParentSpaceId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für den Ziel-Space.', 'FORBIDDEN');
+    }
+
+    const neuerParent = baumById.get(newParentSpaceId);
+    if (!neuerParent) {
+      return fehler(404, 'Ziel-Eltern-Space nicht gefunden.', 'SPACE_NOT_FOUND');
+    }
+    const parentSperre = pruefeSpaceSchreibzugriff(neuerParent, ctx);
+    if (parentSperre) return parentSperre;
+
+    const nachkommenDesKindes = berechneNachkommenIds(alleBaumSpaces, childId);
+    if (nachkommenDesKindes.has(newParentSpaceId)) {
+      return fehler(
+        409,
+        'Zyklische Verschiebung blockiert: Ziel-Space liegt unterhalb des zu verschiebenden Spaces.',
+        'CYCLE_DETECTED'
       );
-      for (const row of res.rows) {
-        let parsed: unknown = [];
-        try {
-          parsed = JSON.parse(row.groups_json);
-        } catch {
-          parsed = [];
-        }
-        eigene.push({
-          id: row.id,
-          clubId: row.club_id,
-          name: row.name,
-          groups: bereinigeGruppen(parsed),
-          vordefiniert: false,
-          erstelltAm: row.created_at,
-        });
-      }
-    } catch {
-      // Tabelle optional, falls Migration noch nicht gelaufen
     }
 
-    return json(200, {
-      templates: [...eigene, ...STANDARD_GRUPPEN_VORLAGEN],
-    });
+    const teilbaumHoehe = berechneTeilbaumHoehe(alleBaumSpaces, childId);
+    if (neuerParent.depth + 1 + teilbaumHoehe > 3) {
+      return fehler(
+        409,
+        `Verschiebung würde die maximale Hierarchietiefe von 3 Ebenen überschreiten (Zieltiefe ${neuerParent.depth + 1 + teilbaumHoehe}).`,
+        'MAX_DEPTH_EXCEEDED'
+      );
+    }
+
+    try {
+      const verschoben = await org.moveSpace(childId, newParentSpaceId);
+      if (!verschoben) {
+        return fehler(404, 'Unter-Space konnte nicht verschoben werden.', 'SPACE_NOT_FOUND');
+      }
+      return json(200, { space: verschoben });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Unter-Space konnte nicht verschoben werden.');
+    }
   }
 
-  if (method === 'POST' && pfad === '/group-templates') {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Vereins-Gruppenvorlagen anlegen.');
+  const childStatusMatch = pfad.match(/^\/children\/([^/]+)\/status$/);
+  if (req.method === 'PUT' && childStatusMatch) {
+    const childId = decodeURIComponent(childStatusMatch[1]);
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    if (!verwalteteIds.has(childId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für diesen Unter-Space.', 'FORBIDDEN');
+    }
+    const zielKind = baumById.get(childId);
+    if (!zielKind) {
+      return fehler(404, 'Unter-Space nicht gefunden.', 'SPACE_NOT_FOUND');
     }
     const body = leseObjektBody(req.body);
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const groups = bereinigeGruppen(body.groups);
-    if (name.length < 2 || name.length > 60) {
-      return fehler(400, 'Vorlagenname muss zwischen 2 und 60 Zeichen lang sein.');
+    if (body.status !== 'ACTIVE' && body.status !== 'ARCHIVED') {
+      return fehler(400, 'Status muss ACTIVE oder ARCHIVED sein.', 'VALIDATION_ERROR');
     }
-    if (groups.length === 0) {
-      return fehler(400, 'Bitte mindestens eine Gruppe/Tag angeben.');
-    }
-
-    const id = erzeugeId('gtpl');
-    const createdAt = new Date().toISOString();
-    await ctx.db.query(
-      `INSERT INTO group_templates (id, club_id, name, groups_json, created_at)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [id, clubId, name, JSON.stringify(groups), createdAt]
-    );
-
-    const template: GruppenVorlageDTO = {
-      id,
-      clubId,
-      name,
-      groups,
-      vordefiniert: false,
-      erstelltAm: createdAt,
-    };
-    return json(201, { template });
-  }
-
-  const deleteTemplateMatch = pfad.match(/^\/group-templates\/([^/]+)$/);
-  if (method === 'DELETE' && deleteTemplateMatch) {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Vereins-Gruppenvorlagen löschen.');
-    }
-    const templateId = decodeURIComponent(deleteTemplateMatch[1]);
-    const res = await ctx.db.query(
-      `DELETE FROM group_templates WHERE id = $1 AND club_id = $2`,
-      [templateId, clubId]
-    );
-    if (res.rowCount === 0) {
-      return fehler(404, 'Gruppenvorlage nicht gefunden.');
-    }
-    return json(200, { ok: true });
-  }
-
-  // ==========================================================================
-  // 4. Einladungslinks (#26) + optionale Benachrichtigung über ctx.notifications
-  // ==========================================================================
-
-  // GET /invitations
-  if (method === 'GET' && pfad === '/invitations') {
-    if (!istTeamAdminIrgendwo) {
-      return fehler(403, 'Nur Vereins- oder Team-Admins dürfen Einladungen verwalten.');
-    }
-
-    const alleEinladungen = await org.listInvitations(clubId);
-    const sichtbare = rechte.istClubAdmin
-      ? alleEinladungen
-      : alleEinladungen.filter(
-          (inv) => inv.teamId !== null && rechte.verwalteteTeamIds.has(inv.teamId)
-        );
-
-    const sichtbareTeams = rechte.istClubAdmin
-      ? rechte.alleTeams
-      : rechte.alleTeams.filter((t) => rechte.verwalteteTeamIds.has(t.id));
-
-    const channels = ctx.notifications ? await ctx.notifications.listChannels() : [];
-    const smtpAktiv = channels.some(
-      (c) => c.aktiv && (c.id === 'smtp' || c.providerPluginId === 'channel-smtp')
-    );
-
-    return json(200, {
-      clubId,
-      istClubAdmin: rechte.istClubAdmin,
-      verwalteteTeamIds: Array.from(rechte.verwalteteTeamIds),
-      invitations: sichtbare,
-      teams: sichtbareTeams,
-      notificationChannels: channels,
-      smtpAktiv,
+    const sperre = pruefeSpaceSchreibzugriff(zielKind, ctx, {
+      erlaubeReaktivierung: body.status === 'ACTIVE' && zielKind.status === 'ARCHIVED',
     });
+    if (sperre) return sperre;
+
+    try {
+      const aktualisiert = await org.setSpaceStatus(childId, body.status);
+      if (!aktualisiert) {
+        return fehler(404, 'Unter-Space nicht gefunden.', 'SPACE_NOT_FOUND');
+      }
+      return json(200, { space: aktualisiert });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Status des Unter-Spaces konnte nicht geändert werden.');
+    }
   }
 
-  // POST /invitations
-  if (method === 'POST' && pfad === '/invitations') {
-    if (!istTeamAdminIrgendwo) {
-      return fehler(403, 'Nur Vereins- oder Team-Admins dürfen Einladungslinks erzeugen.');
+  const childMemberMatch = pfad.match(/^\/children\/([^/]+)\/members\/([^/]+)$/);
+  if (childMemberMatch) {
+    const childId = decodeURIComponent(childMemberMatch[1]);
+    const userUuid = decodeURIComponent(childMemberMatch[2]);
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    if (!verwalteteIds.has(childId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für diesen Unter-Space.', 'FORBIDDEN');
     }
-
-    const body = leseObjektBody(req.body);
-    const rawTeamId =
-      typeof body.teamId === 'string' && body.teamId.trim() ? body.teamId.trim() : null;
-
-    let clubRolle: ClubRolle = 'CLUB_MEMBER';
-    if (body.clubRolle !== undefined) {
-      const norm = normalisiereClubRolle(body.clubRolle);
-      if (!norm) {
-        return fehler(400, 'Ungültige Vereinsrolle für Einladung.');
-      }
-      clubRolle = norm;
+    const zielKind = baumById.get(childId);
+    if (!zielKind) {
+      return fehler(404, 'Unter-Space nicht gefunden.', 'SPACE_NOT_FOUND');
     }
+    const sperre = pruefeSpaceSchreibzugriff(zielKind, ctx);
+    if (sperre) return sperre;
 
-    const teamRolle =
-      body.teamRolle !== undefined
-        ? istGueltigeTeamRolle(body.teamRolle)
-          ? body.teamRolle
-          : null
-        : 'MEMBER';
-    if (!teamRolle) {
-      return fehler(400, 'Ungültige Teamrolle für Einladung.');
-    }
+    if (req.method === 'PUT') {
+      const body = leseObjektBody(req.body);
+      if (!istGueltigeSpaceRolle(body.role)) {
+        return fehler(400, 'Ungültige Space-Rolle.', 'VALIDATION_ERROR');
+      }
+      const status =
+        body.status === undefined
+          ? 'ACTIVE'
+          : istGueltigerMitgliedschaftStatus(body.status)
+            ? body.status
+            : null;
+      if (!status) {
+        return fehler(400, 'Ungültiger Mitgliedschaftsstatus.', 'VALIDATION_ERROR');
+      }
+      const tags = bereinigeTags(body.tags);
 
-    // Sicherheitsregel §5: TEAM_ADMIN darf ausschließlich für eigene Teams einladen
-    if (!rechte.istClubAdmin) {
-      if (!rawTeamId) {
-        return fehler(
-          403,
-          'Team-Admins können ausschließlich teamgebundene Einladungen für ihre eigenen Teams erstellen.'
-        );
-      }
-      if (!rechte.verwalteteTeamIds.has(rawTeamId)) {
-        return fehler(
-          403,
-          'Keine TEAM_ADMIN-Berechtigung für das ausgewählte Team.'
-        );
-      }
-      if (clubRolle === 'CLUB_ADMIN') {
-        return fehler(403, 'Team-Admins dürfen keine Vereinsadmin-Einladungen erstellen.');
-      }
-    }
-
-    let zielTeam: TeamKontext | null = null;
-    if (rawTeamId) {
-      zielTeam = rechte.alleTeams.find((t) => t.id === rawTeamId) ?? null;
-      if (!zielTeam) {
-        return fehler(404, 'Ziel-Team nicht in diesem Verein gefunden.');
-      }
-      if (zielTeam.status === 'ARCHIVED') {
+      const bestehend = await org.listSpaceMembers(childId);
+      const aktiveAdmins = bestehend.filter((m) => m.status === 'ACTIVE' && m.role === 'SPACE_ADMIN');
+      const istLetzterAdmin =
+        aktiveAdmins.length === 1 && aktiveAdmins[0].userUuid === userUuid && !zielKind.inheritParentAdmins;
+      if (istLetzterAdmin && (body.role !== 'SPACE_ADMIN' || status !== 'ACTIVE')) {
         return fehler(
           409,
-          'Für archivierte Teams können keine Einladungen erstellt werden.',
-          'TEAM_ARCHIVED'
+          'Der letzte aktive Space-Admin eines eigenständigen Unter-Spaces kann nicht herabgestuft werden.',
+          'LAST_SPACE_ADMIN'
         );
+      }
+
+      try {
+        const gespeichert = await org.upsertSpaceMembership({
+          userUuid,
+          spaceId: childId,
+          role: body.role,
+          tags,
+          status,
+        });
+        return json(200, { mitgliedschaft: gespeichert });
+      } catch (err) {
+        return mapCoreFehlerAntwort(err, 'Kind-Space-Mitgliedschaft konnte nicht gespeichert werden.');
       }
     }
 
+    if (req.method === 'DELETE') {
+      const bestehend = await org.listSpaceMembers(childId);
+      const aktiveAdmins = bestehend.filter((m) => m.status === 'ACTIVE' && m.role === 'SPACE_ADMIN');
+      if (
+        aktiveAdmins.length === 1 &&
+        aktiveAdmins[0].userUuid === userUuid &&
+        !zielKind.inheritParentAdmins
+      ) {
+        return fehler(
+          409,
+          'Der letzte aktive Space-Admin eines eigenständigen Unter-Spaces kann nicht entfernt werden.',
+          'LAST_SPACE_ADMIN'
+        );
+      }
+      try {
+        const entfernt = await org.removeSpaceMembership(childId, userUuid);
+        return json(200, { removed: entfernt, spaceId: childId, userUuid });
+      } catch (err) {
+        return mapCoreFehlerAntwort(err, 'Mitgliedschaft konnte nicht entfernt werden.');
+      }
+    }
+  }
+
+  const childMatch = pfad.match(/^\/children\/([^/]+)$/);
+  if (req.method === 'PATCH' && childMatch) {
+    const childId = decodeURIComponent(childMatch[1]);
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    if (!verwalteteIds.has(childId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für diesen Unter-Space.', 'FORBIDDEN');
+    }
+    const zielKind = baumById.get(childId);
+    if (!zielKind) {
+      return fehler(404, 'Unter-Space nicht gefunden.', 'SPACE_NOT_FOUND');
+    }
+    const sperre = pruefeSpaceSchreibzugriff(zielKind, ctx);
+    if (sperre) return sperre;
+
+    const body = leseObjektBody(req.body);
+    const patch: {
+      name?: string;
+      kind?: SpaceKontext['kind'];
+      description?: string;
+      accentColor?: string;
+      inheritParentAdmins?: boolean;
+    } = {};
+
+    if (body.name !== undefined) {
+      if (typeof body.name !== 'string' || body.name.trim().length < 2 || body.name.trim().length > 80) {
+        return fehler(400, 'Name muss zwischen 2 und 80 Zeichen lang sein.', 'VALIDATION_ERROR');
+      }
+      patch.name = body.name.trim();
+    }
+    if (body.kind !== undefined) {
+      if (!istGueltigerSpaceKind(body.kind)) {
+        return fehler(400, 'Ungültige Space-Art.', 'VALIDATION_ERROR');
+      }
+      patch.kind = body.kind;
+    }
+    if (body.description !== undefined && typeof body.description === 'string') {
+      patch.description = body.description.trim().slice(0, 400);
+    }
+    if (body.accentColor !== undefined) {
+      if (typeof body.accentColor !== 'string' || !istGueltigeHexFarbe(body.accentColor)) {
+        return fehler(400, 'Ungültige Akzentfarbe.', 'VALIDATION_ERROR');
+      }
+      patch.accentColor = body.accentColor.trim();
+    }
+    if (typeof body.inheritParentAdmins === 'boolean') {
+      patch.inheritParentAdmins = body.inheritParentAdmins;
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return fehler(400, 'Keine gültigen Änderungsfelder übermittelt.', 'VALIDATION_ERROR');
+    }
+
+    try {
+      const aktualisiert = await org.updateSpace(childId, patch);
+      if (!aktualisiert) {
+        return fehler(404, 'Unter-Space nicht gefunden.', 'SPACE_NOT_FOUND');
+      }
+      return json(200, { space: aktualisiert });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Unter-Space konnte nicht aktualisiert werden.');
+    }
+  }
+
+  // --- 3. Mitglieder & Tags ---
+  if (req.method === 'GET' && pfad === '/members') {
+    const mitglieder = await org.listSpaceMembers(space.id);
+    const aktiverSpaceAdminAnzahl = mitglieder.filter(
+      (m) => m.status === 'ACTIVE' && m.role === 'SPACE_ADMIN'
+    ).length;
+
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    const verwalteteKindSpaces = alleBaumSpaces
+      .filter((s) => s.parentSpaceId === space.id && verwalteteIds.has(s.id))
+      .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+
+    const kindZuordnungenProUser = new Map<string, KindSpaceZuordnungDTO[]>();
+    for (const kind of verwalteteKindSpaces) {
+      try {
+        const kindMembers = await org.listSpaceMembers(kind.id);
+        for (const km of kindMembers) {
+          const liste = kindZuordnungenProUser.get(km.userUuid) ?? [];
+          liste.push({
+            spaceId: kind.id,
+            spaceName: kind.name,
+            spaceKind: kind.kind,
+            spaceStatus: kind.status,
+            accentColor: kind.accentColor,
+            role: km.role,
+            tags: [...km.tags],
+            status: km.status,
+          });
+          kindZuordnungenProUser.set(km.userUuid, liste);
+        }
+      } catch {
+        // Ignorieren, falls kein Zugriff
+      }
+    }
+
+    const antwortMitglieder: SpaceMitgliedEintragDTO[] = mitglieder
+      .map((m) => ({
+        mitgliedschaft: {
+          id: m.id,
+          userUuid: m.userUuid,
+          spaceId: m.spaceId,
+          role: m.role,
+          tags: [...m.tags],
+          status: m.status,
+          joinedAt: m.joinedAt,
+        },
+        user: {
+          uuid: m.user.uuid,
+          benutzername: m.user.benutzername,
+          vollerName: m.user.vollerName,
+          email: m.user.email,
+          erstelltAm: m.user.erstelltAm,
+        },
+        kindSpaces: kindZuordnungenProUser.get(m.userUuid) ?? [],
+        istLetzterAktiverSpaceAdmin:
+          m.status === 'ACTIVE' && m.role === 'SPACE_ADMIN' && aktiverSpaceAdminAnzahl <= 1,
+      }))
+      .sort((a, b) => a.user.vollerName.localeCompare(b.user.vollerName, 'de'));
+
+    return json(200, {
+      space,
+      aktiverSpaceAdminAnzahl,
+      members: antwortMitglieder,
+      verwalteteKindSpaces,
+      isReadOnly,
+    });
+  }
+
+  const memberMatch = pfad.match(/^\/members\/([^/]+)$/);
+  if (memberMatch) {
+    const sperre = pruefeSpaceSchreibzugriff(space, ctx);
+    if (sperre) return sperre;
+
+    const userUuid = decodeURIComponent(memberMatch[1]);
+    const bestehend = await org.listSpaceMembers(space.id);
+    const aktuell = bestehend.find((m) => m.userUuid === userUuid);
+    const aktiveAdmins = bestehend.filter((m) => m.status === 'ACTIVE' && m.role === 'SPACE_ADMIN');
+    const istLetzterAdmin =
+      aktiveAdmins.length <= 1 &&
+      aktiveAdmins.some((a) => a.userUuid === userUuid) &&
+      (space.depth === 0 || !space.inheritParentAdmins);
+
+    if (req.method === 'PUT') {
+      const body = leseObjektBody(req.body);
+      const role: SpaceRolle | null =
+        body.role === undefined
+          ? aktuell?.role ?? 'MEMBER'
+          : istGueltigeSpaceRolle(body.role)
+            ? body.role
+            : null;
+      if (!role) {
+        return fehler(400, 'Ungültige Space-Rolle (SPACE_ADMIN, STAFF, MEMBER, GUEST).', 'VALIDATION_ERROR');
+      }
+
+      const status =
+        body.status === undefined
+          ? aktuell?.status ?? 'ACTIVE'
+          : istGueltigerMitgliedschaftStatus(body.status)
+            ? body.status
+            : null;
+      if (!status) {
+        return fehler(400, 'Ungültiger Mitgliedschaftsstatus (ACTIVE, PENDING, SUSPENDED).', 'VALIDATION_ERROR');
+      }
+
+      const tags = body.tags === undefined ? aktuell?.tags ?? [] : bereinigeTags(body.tags);
+
+      if (istLetzterAdmin && (role !== 'SPACE_ADMIN' || status !== 'ACTIVE')) {
+        return fehler(
+          409,
+          'Der letzte aktive Space-Admin darf nicht herabgestuft oder gesperrt werden.',
+          'LAST_SPACE_ADMIN'
+        );
+      }
+
+      try {
+        const gespeichert = await org.upsertSpaceMembership({
+          userUuid,
+          spaceId: space.id,
+          role,
+          tags,
+          status,
+        });
+        return json(200, { mitgliedschaft: gespeichert });
+      } catch (err) {
+        return mapCoreFehlerAntwort(err, 'Mitgliedschaft konnte nicht aktualisiert werden.');
+      }
+    }
+
+    if (req.method === 'DELETE') {
+      if (!aktuell) {
+        return fehler(404, 'Mitgliedschaft in diesem Space wurde nicht gefunden.', 'NOT_FOUND');
+      }
+      if (istLetzterAdmin) {
+        return fehler(
+          409,
+          'Der letzte aktive Space-Admin kann nicht aus dem Space entfernt werden.',
+          'LAST_SPACE_ADMIN'
+        );
+      }
+      try {
+        const entfernt = await org.removeSpaceMembership(space.id, userUuid);
+        return json(200, { removed: entfernt, spaceId: space.id, userUuid });
+      } catch (err) {
+        return mapCoreFehlerAntwort(err, 'Mitgliedschaft konnte nicht entfernt werden.');
+      }
+    }
+  }
+
+  // --- Tag-Vorlagen (isoliertes Schema plugin_org_admin) ---
+  if (req.method === 'GET' && pfad === '/tag-templates') {
+    const res = await ctx.db.query<TagTemplateRow>(
+      `SELECT id, COALESCE(space_id, club_id) AS space_id, club_id, name, groups_json, created_at
+       FROM group_templates
+       WHERE COALESCE(space_id, club_id) = $1
+       ORDER BY created_at DESC`,
+      [space.id]
+    );
+    const eigene: TagVorlageDTO[] = res.rows.map((row) => {
+      let tags: string[] = [];
+      try {
+        tags = bereinigeTags(JSON.parse(row.groups_json));
+      } catch {
+        tags = [];
+      }
+      return {
+        id: row.id,
+        spaceId: row.space_id ?? row.club_id,
+        name: row.name,
+        tags,
+        vordefiniert: false,
+        erstelltAm: row.created_at,
+      };
+    });
+    return json(200, {
+      templates: [...STANDARD_TAG_VORLAGEN, ...eigene],
+    });
+  }
+
+  if (req.method === 'POST' && pfad === '/tag-templates') {
+    const sperre = pruefeSpaceSchreibzugriff(space, ctx);
+    if (sperre) return sperre;
+
+    const body = leseObjektBody(req.body);
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const tags = bereinigeTags(body.tags);
+    if (name.length < 2 || name.length > 60) {
+      return fehler(400, 'Vorlagenname muss zwischen 2 und 60 Zeichen lang sein.', 'VALIDATION_ERROR');
+    }
+    if (tags.length === 0) {
+      return fehler(400, 'Mindestens ein Tag ist erforderlich.', 'VALIDATION_ERROR');
+    }
+
+    const id = erzeugeId('tpl');
+    const createdAt = new Date().toISOString();
+    await ctx.db.query(
+      `INSERT INTO group_templates (id, club_id, space_id, name, groups_json, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [id, space.id, space.id, name, JSON.stringify(tags), createdAt]
+    );
+    return json(201, {
+      template: {
+        id,
+        spaceId: space.id,
+        name,
+        tags,
+        vordefiniert: false,
+        erstelltAm: createdAt,
+      },
+    });
+  }
+
+  const tplDeleteMatch = pfad.match(/^\/tag-templates\/([^/]+)$/);
+  if (req.method === 'DELETE' && tplDeleteMatch) {
+    const sperre = pruefeSpaceSchreibzugriff(space, ctx);
+    if (sperre) return sperre;
+
+    const tplId = decodeURIComponent(tplDeleteMatch[1]);
+    const res = await ctx.db.query(
+      `DELETE FROM group_templates
+       WHERE id = $1 AND COALESCE(space_id, club_id) = $2`,
+      [tplId, space.id]
+    );
+    if (res.rowCount === 0) {
+      return fehler(404, 'Tag-Vorlage nicht gefunden.', 'NOT_FOUND');
+    }
+    return json(200, { deleted: true, id: tplId });
+  }
+
+  // --- 4. Einladungen ---
+  if (req.method === 'GET' && pfad === '/invites') {
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    const zielSpaces = [
+      space,
+      ...alleBaumSpaces
+        .filter((s) => verwalteteIds.has(s.id) && s.status === 'ACTIVE')
+        .sort((a, b) =>
+          a.depth !== b.depth ? a.depth - b.depth : a.name.localeCompare(b.name, 'de')
+        ),
+    ];
+
+    const einladungenAlle = [];
+    for (const s of zielSpaces) {
+      try {
+        const liste = await org.listInvitations(s.id);
+        einladungenAlle.push(...liste);
+      } catch {
+        // Ignorieren
+      }
+    }
+    einladungenAlle.sort((a, b) => b.erstelltAm.localeCompare(a.erstelltAm));
+
+    let notificationChannels: Awaited<
+      ReturnType<NonNullable<PluginBackendKontext['notifications']>['listChannels']>
+    > = [];
+    if (ctx.notifications) {
+      try {
+        notificationChannels = await ctx.notifications.listChannels();
+      } catch {
+        notificationChannels = [];
+      }
+    }
+    const smtpAktiv = notificationChannels.some(
+      (c) => c.aktiv && (c.id === 'email' || c.id === 'smtp' || c.providerPluginId.includes('smtp'))
+    );
+
+    return json(200, {
+      space,
+      zielSpaces,
+      invitations: einladungenAlle,
+      notificationChannels,
+      smtpAktiv,
+      isReadOnly,
+    });
+  }
+
+  if (req.method === 'POST' && pfad === '/invites') {
+    const body = leseObjektBody(req.body);
+    const targetSpaceId =
+      typeof body.spaceId === 'string' && body.spaceId.trim() ? body.spaceId.trim() : space.id;
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+
+    if (targetSpaceId !== space.id && !verwalteteIds.has(targetSpaceId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für diesen Ziel-Space.', 'FORBIDDEN');
+    }
+    const targetSpace = baumById.get(targetSpaceId) ?? space;
+    const sperre = pruefeSpaceSchreibzugriff(targetSpace, ctx);
+    if (sperre) return sperre;
+
+    const role = istGueltigeSpaceRolle(body.role) ? body.role : 'MEMBER';
+    const tags = bereinigeTags(body.tags);
+    const alsoJoinRoot = targetSpace.depth > 0 ? Boolean(body.alsoJoinRoot ?? true) : false;
     const zielEmail =
       typeof body.zielEmail === 'string' && body.zielEmail.trim()
         ? body.zielEmail.trim().toLowerCase()
         : undefined;
-    if (zielEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(zielEmail)) {
-      return fehler(400, 'Bitte eine gültige Ziel-E-Mail-Adresse angeben.');
+    if (zielEmail && !zielEmail.includes('@')) {
+      return fehler(400, 'Ungültige Ziel-E-Mail-Adresse.', 'VALIDATION_ERROR');
     }
-
-    const gueltigTage =
-      typeof body.gueltigTage === 'number' && Number.isFinite(body.gueltigTage)
-        ? Math.min(90, Math.max(1, Math.floor(body.gueltigTage)))
-        : 7;
-    const gueltigBis =
-      typeof body.gueltigBis === 'string' && !Number.isNaN(Date.parse(body.gueltigBis))
-        ? new Date(body.gueltigBis).toISOString()
-        : new Date(Date.now() + gueltigTage * 24 * 60 * 60 * 1000).toISOString();
-
-    const groups = rawTeamId ? bereinigeGruppen(body.groups) : [];
-    const bestaetigungErforderlich = body.bestaetigungErforderlich === true;
-
-    const erstellt = await org.createInvitation({
-      clubId,
-      teamId: rawTeamId,
-      clubRolle,
-      teamRolle,
-      groups,
-      zielEmail,
-      bestaetigungErforderlich,
-      gueltigBis,
-    });
-
-    // Optionaler Versand über ctx.notifications.send (sofern channel-smtp / Kanäle aktiv)
-    let notification = null;
-    const sollSenden = body.sendNotification === true;
-    if (sollSenden && ctx.notifications) {
-      try {
-        const channels = await ctx.notifications.listChannels();
-        const smtpKanal = channels.find(
-          (c) => c.aktiv && (c.id === 'smtp' || c.providerPluginId === 'channel-smtp')
-        );
-        if (smtpKanal || channels.some((c) => c.aktiv)) {
-          const zielLabel = zielTeam
-            ? `${ctx.club?.name ?? 'Verein'} · ${zielTeam.name}`
-            : ctx.club?.name ?? 'Verein';
-          notification = await ctx.notifications.send({
-            eventType: 'org-admin.invitation.created',
-            title: `Einladung zu ${zielLabel}`,
-            message: zielEmail
-              ? `Einladungslink für ${zielEmail} wurde erstellt (${erstellt.pfad}).`
-              : `Ein neuer Einladungslink für ${zielLabel} wurde erstellt (${erstellt.pfad}).`,
-            linkPath: erstellt.pfad,
-            priority: 'info',
-            ...(smtpKanal ? { channels: [smtpKanal.id] } : {}),
-            metadata: {
-              invitationId: erstellt.einladung.id,
-              clubId,
-              teamId: rawTeamId,
-              zielEmail: zielEmail ?? null,
-              invitePath: erstellt.pfad,
-              groups,
-            },
-          });
-        }
-      } catch {
-        // Einladung bleibt gültig, auch wenn Benachrichtigungskanal temporär nicht erreichbar ist
-      }
+    const bestaetigungErforderlich = Boolean(body.bestaetigungErforderlich);
+    const gueltigTage = Number(body.gueltigTage ?? 7);
+    if (!Number.isFinite(gueltigTage) || gueltigTage < 1 || gueltigTage > 90) {
+      return fehler(400, 'Gültigkeit muss zwischen 1 und 90 Tagen liegen.', 'VALIDATION_ERROR');
     }
-
-    return json(201, {
-      ...erstellt,
-      notification,
-    });
-  }
-
-  // DELETE /invitations/:id
-  const revokeInviteMatch = pfad.match(/^\/invitations\/([^/]+)$/);
-  if (method === 'DELETE' && revokeInviteMatch) {
-    if (!istTeamAdminIrgendwo) {
-      return fehler(403, 'Keine Berechtigung zum Widerrufen von Einladungen.');
-    }
-
-    const invitationId = decodeURIComponent(revokeInviteMatch[1]);
-    const alle = await org.listInvitations(clubId);
-    const ziel = alle.find((inv) => inv.id === invitationId);
-    if (!ziel) {
-      return fehler(404, 'Einladung nicht in diesem Verein gefunden.');
-    }
-
-    if (!rechte.istClubAdmin) {
-      if (!ziel.teamId || !rechte.verwalteteTeamIds.has(ziel.teamId)) {
-        return fehler(
-          403,
-          'Team-Admins dürfen ausschließlich Einladungen ihrer eigenen Teams widerrufen.'
-        );
-      }
-    }
-
-    const widerrufen = await org.revokeInvitation(invitationId);
-    if (!widerrufen) {
-      return fehler(404, 'Einladung konnte nicht widerrufen werden.');
-    }
-    return json(200, { ok: true, id: invitationId });
-  }
-
-  // ==========================================================================
-  // 5. Vereins-Module (`club-modules` Panel)
-  // ==========================================================================
-
-  const holeModulAdapter = () => {
-    // 1. Bevorzugt: Mandantengebundene Modul-Methoden auf coreAdmin.org (falls vom Core bereitgestellt)
-    if (
-      org.listAvailableModules &&
-      org.listScopeModules &&
-      org.setScopeModuleEnabled
-    ) {
-      return {
-        listModules: () => org.listAvailableModules!(),
-        listScopeModules: (scopeTyp: 'club' | 'team', scopeId: string) =>
-          org.listScopeModules!(scopeTyp, scopeId),
-        setScopeModuleEnabled: (
-          scopeTyp: 'club' | 'team',
-          scopeId: string,
-          pluginId: string,
-          enabled: boolean
-        ) => org.setScopeModuleEnabled!(scopeTyp, scopeId, pluginId, enabled),
-      };
-    }
-
-    // 2. Alternativ: coreAdmin.plugins (wenn Core core:plugins-manage für CLUB_ADMIN mandantenbezogen freigibt)
-    const corePlugins = ctx.coreAdmin?.plugins;
-    if (corePlugins) {
-      return {
-        listModules: () => corePlugins.listInstalled(),
-        listScopeModules: (scopeTyp: 'club' | 'team', scopeId: string) =>
-          corePlugins.listScopeModules(scopeTyp, scopeId),
-        setScopeModuleEnabled: (
-          scopeTyp: 'club' | 'team',
-          scopeId: string,
-          pluginId: string,
-          enabled: boolean
-        ) => corePlugins.setScopeModuleEnabled(scopeTyp, scopeId, pluginId, enabled),
-      };
-    }
-
-    return null;
-  };
-
-  if (method === 'GET' && pfad === '/modules') {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Vereinsmodule verwalten.');
-    }
-
-    const modulAdapter = holeModulAdapter();
-    const modules: ClubModulEintragDTO[] = [];
-
-    if (modulAdapter) {
-      const installed = await modulAdapter.listModules();
-      const clubAktive = new Set(await modulAdapter.listScopeModules('club', clubId));
-      const teamAktiveMap = new Map<string, Set<string>>();
-      for (const team of rechte.alleTeams) {
-        teamAktiveMap.set(
-          team.id,
-          new Set(await modulAdapter.listScopeModules('team', team.id))
-        );
-      }
-
-      for (const p of installed) {
-        const globalDeaktiviert =
-          'enabledGlobally' in p && (p as { enabledGlobally?: boolean }).enabledGlobally === false;
-        if (globalDeaktiviert || p.manifest.navigation.surface !== 'app') continue;
-        const teamAktivMap: Record<string, boolean> = {};
-        for (const team of rechte.alleTeams) {
-          teamAktivMap[team.id] = teamAktiveMap.get(team.id)?.has(p.pluginId) ?? false;
-        }
-        modules.push({
-          pluginId: p.pluginId,
-          name: p.manifest.name,
-          kurzbeschreibung: p.manifest.kurzbeschreibung,
-          version: p.version,
-          scopes: p.manifest.navigation.scopes,
-          clubAktiv: clubAktive.has(p.pluginId),
-          teamAktivMap,
-          quelle: 'core',
-        });
-      }
-
-      modules.sort((a, b) => a.name.localeCompare(b.name, 'de'));
-    }
-
-    return json(200, {
-      clubId,
-      teams: rechte.alleTeams,
-      modules,
-      coreSteuerungAktiv: Boolean(modulAdapter),
-      hinweisCode: modulAdapter ? null : 'CORE_SCOPE_MODULES_UNAVAILABLE',
-    });
-  }
-
-  const toggleModuleMatch = pfad.match(/^\/modules\/([^/]+)$/);
-  if (method === 'PUT' && toggleModuleMatch) {
-    if (!rechte.istClubAdmin) {
-      return fehler(403, 'Nur Vereinsadmins dürfen Module aktivieren oder deaktivieren.');
-    }
-
-    const modulAdapter = holeModulAdapter();
-    if (!modulAdapter) {
-      return fehler(
-        501,
-        'Die laufende SidelineOS-Core-Version stellt Vereinsadmins noch keinen Schreibzugriff auf Scope-Module (core.scope_modules) bereit.',
-        'CORE_SCOPE_MODULES_UNAVAILABLE'
-      );
-    }
-
-    const pluginId = decodeURIComponent(toggleModuleMatch[1]);
-    if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(pluginId)) {
-      return fehler(400, 'Ungültige Plugin-ID.');
-    }
-
-    const body = leseObjektBody(req.body);
-    const enabled = body.enabled === true;
-
-    // Komfort-Aktion: Modul für alle aktiven Teams des Vereins gleichzeitig schalten
-    if (body.scopeTyp === 'all-teams') {
-      const aktiveTeams = rechte.alleTeams.filter((t) => t.status === 'ACTIVE');
-      for (const team of aktiveTeams) {
-        await modulAdapter.setScopeModuleEnabled('team', team.id, pluginId, enabled);
-        try {
-          await ctx.db.query(
-            `INSERT INTO club_module_settings (club_id, scope_typ, scope_id, plugin_id, enabled, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6)
-             ON CONFLICT (club_id, scope_typ, scope_id, plugin_id)
-             DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at`,
-            [clubId, 'team', team.id, pluginId, enabled, new Date().toISOString()]
-          );
-        } catch {
-          // Optional
-        }
-      }
-      return json(200, {
-        ok: true,
-        pluginId,
-        scopeTyp: 'all-teams',
-        updatedTeamIds: aktiveTeams.map((t) => t.id),
-        enabled,
-      });
-    }
-
-    if (!istGueltigerScopeTyp(body.scopeTyp)) {
-      return fehler(400, 'scopeTyp muss "club", "team" oder "all-teams" sein.');
-    }
-    const scopeId =
-      typeof body.scopeId === 'string' && body.scopeId.trim()
-        ? body.scopeId.trim()
-        : body.scopeTyp === 'club'
-          ? clubId
-          : '';
-    if (!scopeId) {
-      return fehler(400, 'scopeId fehlt.');
-    }
-    if (body.scopeTyp === 'club' && scopeId !== clubId) {
-      return fehler(403, 'Kein Zugriff auf fremden Verein.');
-    }
-    if (body.scopeTyp === 'team' && !rechte.alleTeams.some((t) => t.id === scopeId)) {
-      return fehler(404, 'Team gehört nicht zu diesem Verein.');
-    }
-
-    await modulAdapter.setScopeModuleEnabled(body.scopeTyp, scopeId, pluginId, enabled);
+    const gueltigBis = new Date(Date.now() + gueltigTage * 24 * 60 * 60 * 1000).toISOString();
 
     try {
-      await ctx.db.query(
-        `INSERT INTO club_module_settings (club_id, scope_typ, scope_id, plugin_id, enabled, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (club_id, scope_typ, scope_id, plugin_id)
-         DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at`,
-        [clubId, body.scopeTyp, scopeId, pluginId, enabled, new Date().toISOString()]
-      );
+      const erstellt = await org.createInvitation({
+        spaceId: targetSpace.id,
+        role,
+        tags,
+        alsoJoinRoot,
+        zielEmail,
+        bestaetigungErforderlich,
+        gueltigBis,
+      });
+
+      let notificationResult = null;
+      if (Boolean(body.perEmailSenden) && zielEmail && ctx.notifications) {
+        try {
+          notificationResult = await ctx.notifications.send({
+            eventType: 'org-admin.space-invitation',
+            title: `Einladung zu ${targetSpace.name}`,
+            message: `Du wurdest in den Space "${targetSpace.name}" eingeladen. Einladungslink: ${erstellt.pfad}`,
+            linkPath: erstellt.pfad,
+            priority: 'info',
+            metadata: {
+              spaceId: targetSpace.id,
+              invitationId: erstellt.einladung.id,
+              zielEmail,
+              role,
+            },
+          });
+        } catch {
+          notificationResult = null;
+        }
+      }
+
+      return json(201, {
+        einladung: erstellt.einladung,
+        token: erstellt.token,
+        pfad: erstellt.pfad,
+        notification: notificationResult,
+      });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Einladung konnte nicht erstellt werden.');
+    }
+  }
+
+  const inviteDeleteMatch = pfad.match(/^\/invites\/([^/]+)$/);
+  if (req.method === 'DELETE' && inviteDeleteMatch) {
+    const sperre = pruefeSpaceSchreibzugriff(space, ctx);
+    if (sperre) return sperre;
+
+    const invitationId = decodeURIComponent(inviteDeleteMatch[1]);
+    try {
+      const widerrufen = await org.revokeInvitation(invitationId);
+      if (!widerrufen) {
+        return fehler(404, 'Einladung nicht gefunden.', 'NOT_FOUND');
+      }
+      return json(200, { revoked: true, invitationId });
+    } catch (err) {
+      return mapCoreFehlerAntwort(err, 'Einladung konnte nicht widerrufen werden.');
+    }
+  }
+
+  // --- 5. Module (Space & verwaltete Kind-Spaces) ---
+  if (req.method === 'GET' && pfad === '/modules') {
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    const kindSpaces = alleBaumSpaces
+      .filter((s) => s.parentSpaceId === space.id && verwalteteIds.has(s.id) && s.status !== 'ARCHIVED')
+      .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+
+    const verfuegbar = await org.listAvailableModules();
+    const fachModule = verfuegbar.filter((m) => m.manifest.navigation.surface === 'app');
+
+    let coreSteuerungAktiv = true;
+    let hinweisCode: 'CORE_SCOPE_MODULES_UNAVAILABLE' | null = null;
+    const spaceAktivSet = new Set<string>();
+    const kindAktivSets = new Map<string, Set<string>>();
+
+    try {
+      const aktivImSpace = await org.listScopeModules('space', space.id);
+      for (const id of aktivImSpace) spaceAktivSet.add(id);
+
+      for (const kind of kindSpaces) {
+        const aktivImKind = await org.listScopeModules('space', kind.id);
+        kindAktivSets.set(kind.id, new Set(aktivImKind));
+      }
     } catch {
-      // Optional
+      coreSteuerungAktiv = false;
+      hinweisCode = 'CORE_SCOPE_MODULES_UNAVAILABLE';
+      const fallbackRes = await ctx.db.query<{
+        space_id: string;
+        plugin_id: string;
+        enabled: boolean;
+      }>(`SELECT space_id, plugin_id, enabled FROM space_module_settings`, []);
+      for (const row of fallbackRes.rows) {
+        if (!row.enabled) continue;
+        if (row.space_id === space.id) {
+          spaceAktivSet.add(row.plugin_id);
+        } else {
+          const s = kindAktivSets.get(row.space_id) ?? new Set<string>();
+          s.add(row.plugin_id);
+          kindAktivSets.set(row.space_id, s);
+        }
+      }
+    }
+
+    const modules: SpaceModulEintragDTO[] = fachModule
+      .map((m) => {
+        const kindAktivMap: Record<string, boolean> = {};
+        for (const kind of kindSpaces) {
+          kindAktivMap[kind.id] = kindAktivSets.get(kind.id)?.has(m.pluginId) ?? false;
+        }
+        return {
+          pluginId: m.pluginId,
+          name: m.manifest.name,
+          kurzbeschreibung: m.manifest.kurzbeschreibung,
+          version: m.version,
+          catalogCategory: m.manifest.catalogCategory,
+          navigationSection: m.manifest.navigation.section,
+          scopes: [...m.manifest.navigation.scopes],
+          spaceAktiv: spaceAktivSet.has(m.pluginId),
+          kindAktivMap,
+          quelle: (coreSteuerungAktiv ? 'core' : 'plugin-settings') as 'core' | 'plugin-settings',
+        };
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, 'de'));
+
+    return json(200, {
+      space,
+      kindSpaces,
+      modules,
+      coreSteuerungAktiv,
+      isReadOnly,
+      hinweisCode,
+    });
+  }
+
+  const modulePutMatch = pfad.match(/^\/modules\/([^/]+)$/);
+  if (req.method === 'PUT' && modulePutMatch) {
+    const pluginId = decodeURIComponent(modulePutMatch[1]);
+    const body = leseObjektBody(req.body);
+    const targetSpaceId =
+      typeof body.spaceId === 'string' && body.spaceId.trim() ? body.spaceId.trim() : space.id;
+    const enabled = typeof body.enabled === 'boolean' ? body.enabled : null;
+
+    if (enabled === null) {
+      return fehler(400, 'enabled muss ein Boolean-Wert sein.', 'VALIDATION_ERROR');
+    }
+
+    const verwalteteIds = await ermittleVerwalteteNachkommen(space, alleBaumSpaces, ctx, org);
+    if (targetSpaceId !== space.id && !verwalteteIds.has(targetSpaceId)) {
+      return fehler(403, 'Keine Admin-Berechtigung für diesen Space.', 'FORBIDDEN');
+    }
+    const targetSpace = baumById.get(targetSpaceId) ?? space;
+    const sperre = pruefeSpaceSchreibzugriff(targetSpace, ctx);
+    if (sperre) return sperre;
+
+    try {
+      await org.setScopeModuleEnabled('space', targetSpace.id, pluginId, enabled);
+    } catch {
+      await ctx.db.query(
+        `INSERT INTO space_module_settings (space_id, plugin_id, enabled, updated_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (space_id, plugin_id)
+         DO UPDATE SET enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at`,
+        [targetSpace.id, pluginId, enabled, new Date().toISOString()]
+      );
     }
 
     return json(200, {
-      ok: true,
+      spaceId: targetSpace.id,
       pluginId,
-      scopeTyp: body.scopeTyp,
-      scopeId,
       enabled,
     });
   }
 
-  return fehler(404, `Unbekannter Vereins-Endpunkt: ${method} ${pfad}`);
+  return fehler(404, `Unbekannte Space-Route: ${req.method} ${pfad}`, 'NOT_FOUND');
 }
 
 export async function handleOrgAdminRequest(
@@ -1627,33 +1989,15 @@ export async function handleOrgAdminRequest(
 ): Promise<PluginBackendAntwort> {
   const pfad = normalisierePfad(req.path);
 
-  try {
-    if (req.scope === 'system') {
-      return await handleSystemScope(req, ctx, pfad);
-    }
-    if (req.scope === 'club' || req.scope === 'team') {
-      return await handleClubScope(req, ctx, pfad);
-    }
-    return fehler(400, `Nicht unterstützter Scope: ${String(req.scope)}`);
-  } catch (err) {
-    const rawStatus =
-      err && typeof err === 'object'
-        ? (err as { status?: unknown; statusCode?: unknown }).status ??
-          (err as { status?: unknown; statusCode?: unknown }).statusCode
-        : undefined;
-    const status =
-      typeof rawStatus === 'number' &&
-      Number.isInteger(rawStatus) &&
-      rawStatus >= 400 &&
-      rawStatus <= 599
-        ? rawStatus
-        : 500;
-    const code =
-      err && typeof err === 'object' && typeof (err as { code?: unknown }).code === 'string'
-        ? (err as { code: string }).code
-        : undefined;
-    const nachricht =
-      err instanceof Error ? err.message : 'Unerwarteter Fehler im org-admin Backend.';
-    return fehler(status, nachricht, code);
+  if (req.scope === 'system') {
+    return handleSystemScope(req, ctx, pfad);
   }
+  if (req.scope === 'space') {
+    return handleSpaceScope(req, ctx, pfad);
+  }
+  return fehler(
+    403,
+    `Scope "${req.scope}" wird von org-admin nicht unterstützt (erwartet: space oder system).`,
+    'UNSUPPORTED_SCOPE'
+  );
 }

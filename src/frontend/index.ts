@@ -4,10 +4,12 @@ export {
   frontendPlugin,
   plugin,
 } from './index.tsx';
-export { InvitesPanel } from './InvitesPanel.tsx';
-export { MembersPanel } from './MembersPanel.tsx';
-export { ModulesPanel } from './ModulesPanel.tsx';
-export { SystemClubsPanel } from './SystemClubsPanel.tsx';
+export { SpaceChildrenPanel } from './SpaceChildrenPanel.tsx';
+export { SpaceGeneralPanel } from './SpaceGeneralPanel.tsx';
+export { SpaceInvitesPanel } from './SpaceInvitesPanel.tsx';
+export { SpaceMembersPanel } from './SpaceMembersPanel.tsx';
+export { SpaceModulesPanel } from './SpaceModulesPanel.tsx';
+export { SpaceStatusBanner } from './SpaceStatusBanner.tsx';
+export { SystemAnalyticsPanel } from './SystemAnalyticsPanel.tsx';
+export { SystemSpacesPanel } from './SystemSpacesPanel.tsx';
 export { SystemUsersPanel } from './SystemUsersPanel.tsx';
-export { TeamMembersPanel } from './TeamMembersPanel.tsx';
-export { TeamsPanel } from './TeamsPanel.tsx';

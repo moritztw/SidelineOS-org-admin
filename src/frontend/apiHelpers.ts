@@ -1,12 +1,22 @@
 export class PluginApiFehler extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly lockOwnerNode?: string | null;
+  readonly lockExpiresAt?: string | null;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    lockOwnerNode?: string | null,
+    lockExpiresAt?: string | null
+  ) {
     super(message);
     this.name = 'PluginApiFehler';
     this.status = status;
     this.code = code;
+    this.lockOwnerNode = lockOwnerNode;
+    this.lockExpiresAt = lockExpiresAt;
   }
 }
 
@@ -35,7 +45,11 @@ export async function pluginApiJson<T>(
         ? data.fehler
         : `Anfrage fehlgeschlagen (HTTP ${res.status}).`;
     const code = typeof data.code === 'string' ? data.code : undefined;
-    throw new PluginApiFehler(msg, res.status, code);
+    const lockOwnerNode =
+      typeof data.lockOwnerNode === 'string' ? data.lockOwnerNode : null;
+    const lockExpiresAt =
+      typeof data.lockExpiresAt === 'string' ? data.lockExpiresAt : null;
+    throw new PluginApiFehler(msg, res.status, code, lockOwnerNode, lockExpiresAt);
   }
   return data as T;
 }

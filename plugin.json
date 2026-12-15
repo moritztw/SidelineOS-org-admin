@@ -1,71 +1,73 @@
 {
   "id": "org-admin",
-  "name": "Vereins- & Teamverwaltung",
-  "kurzbeschreibung": "Verwaltet Vereine, Teams, Archivierung, Mitglieder, Gruppen, Einladungslinks, Vereinsmodule sowie globale Benutzerkonten und Registrierung.",
-  "version": "1.1.0",
-  "sdkVersion": "2.0",
-  "minCoreVersion": "0.2.0",
+  "name": "Organisations- & Space-Verwaltung",
+  "kurzbeschreibung": "Verwaltet Spaces bis Tiefe 3, Mitglieder & Rollen, Tags, Einladungslinks, Space-Module sowie globale Benutzerkonten, Registrierung und DSGVO-Nutzungsstatistiken.",
+  "version": "0.3.0",
+  "sdkVersion": "3.0",
+  "minCoreVersion": "0.3.0",
+  "catalogCategory": "core",
   "author": "moritztw",
   "repositoryUrl": "https://github.com/moritztw/SidelineOS-org-admin",
   "icon": "users",
   "permissions": [
     "db:plugin-schema",
-    "ui:club-panel",
+    "ui:space-panel",
     "ui:system-panel",
     "notifications:send",
     "core:org-manage",
-    "core:users-manage"
+    "core:users-manage",
+    "core:analytics-read"
   ],
   "navigation": {
     "surface": "system",
-    "scopes": ["club", "global"],
+    "scopes": ["space", "global"],
     "settingsPanels": [
       {
-        "id": "club-teams",
-        "target": "club",
-        "group": "Verein",
-        "label": "Teams & Archiv",
-        "routeSegment": "teams",
-        "requiredClubRoles": ["CLUB_ADMIN"]
+        "id": "space-general",
+        "target": "space",
+        "group": "Space",
+        "label": "Allgemein & Status",
+        "routeSegment": "general",
+        "requiredRoles": ["SPACE_ADMIN"]
       },
       {
-        "id": "club-members",
-        "target": "club",
-        "group": "Verein",
-        "label": "Vereinsmitglieder",
+        "id": "space-children",
+        "target": "space",
+        "group": "Space",
+        "label": "Unter-Spaces",
+        "routeSegment": "children",
+        "requiredRoles": ["SPACE_ADMIN"]
+      },
+      {
+        "id": "space-members",
+        "target": "space",
+        "group": "Space",
+        "label": "Mitglieder & Tags",
         "routeSegment": "members",
-        "requiredClubRoles": ["CLUB_ADMIN"]
+        "requiredRoles": ["SPACE_ADMIN"]
       },
       {
-        "id": "club-team-members",
-        "target": "club",
-        "group": "Team",
-        "label": "Team-Mitglieder",
-        "routeSegment": "team-members",
-        "requiredTeamRoles": ["TEAM_ADMIN"]
-      },
-      {
-        "id": "club-invites",
-        "target": "club",
-        "group": "Verein",
+        "id": "space-invites",
+        "target": "space",
+        "group": "Space",
         "label": "Einladungen",
         "routeSegment": "invites",
-        "requiredTeamRoles": ["TEAM_ADMIN"]
+        "requiredRoles": ["SPACE_ADMIN"]
       },
       {
-        "id": "club-modules",
-        "target": "club",
-        "group": "Verein",
+        "id": "space-modules",
+        "target": "space",
+        "group": "Space",
         "label": "Module",
         "routeSegment": "modules",
-        "requiredClubRoles": ["CLUB_ADMIN"]
+        "requiredRoles": ["SPACE_ADMIN"]
       },
       {
-        "id": "system-clubs",
+        "id": "system-spaces",
         "target": "system",
         "group": "Mandanten",
-        "label": "Vereine anlegen",
-        "routeSegment": "clubs"
+        "label": "Spaces & Mandanten",
+        "routeSegment": "spaces"
       },
       {
         "id": "system-users",
@@ -73,6 +75,13 @@
         "group": "Mandanten",
         "label": "Benutzer & Registrierung",
         "routeSegment": "users"
+      },
+      {
+        "id": "system-analytics",
+        "target": "system",
+        "group": "Plattform",
+        "label": "Nutzungsstatistiken",
+        "routeSegment": "analytics"
       }
     ]
   }

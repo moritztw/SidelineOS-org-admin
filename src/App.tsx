@@ -1,14 +1,19 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BarChart3,
   Building2,
+  ChevronRight,
+  GitBranch,
   Layers,
   Link2,
+  Lock,
   Menu,
+  Moon,
   RotateCcw,
-  Shield,
+  Sliders,
+  Sun,
   UserCog,
   Users,
-  UsersRound,
   X,
 } from 'lucide-react';
 import type {
@@ -16,7 +21,7 @@ import type {
   UnterstuetzteSprache,
 } from '@sidelineos/plugin-sdk';
 import frontendPlugin from './frontend/index.tsx';
-import { tText } from './frontend/i18n.ts';
+import { spaceStatusLabel, tText } from './frontend/i18n.ts';
 import {
   MockSidelineCoreRuntime,
   SANDBOX_PERSONAS,
@@ -25,33 +30,40 @@ import {
 
 function holePanelIcon(panelId: string) {
   switch (panelId) {
-    case 'club-teams':
+    case 'space-general':
+      return Sliders;
+    case 'space-children':
+      return GitBranch;
+    case 'space-members':
       return Users;
-    case 'club-members':
-      return Shield;
-    case 'club-team-members':
-      return UsersRound;
-    case 'club-invites':
+    case 'space-invites':
       return Link2;
-    case 'club-modules':
+    case 'space-modules':
       return Layers;
-    case 'system-clubs':
+    case 'system-spaces':
       return Building2;
     case 'system-users':
       return UserCog;
+    case 'system-analytics':
+      return BarChart3;
     default:
-      return Users;
+      return Sliders;
   }
 }
 
 export default function App() {
   const [runtime] = useState(() => new MockSidelineCoreRuntime());
   const [versionTick, setVersionTick] = useState(0);
-  const [personaId, setPersonaId] = useState<SandboxPersonaId>('club-admin');
+  const [personaId, setPersonaId] = useState<SandboxPersonaId>('root-admin');
   const [locale, setLocale] = useState<UnterstuetzteSprache>('de');
-  const [aktiverClubId, setAktiverClubId] = useState<string>('club_monarchs');
-  const [aktivesPanelId, setAktivesPanelId] = useState<string>('club-teams');
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [aktiverSpaceId, setAktiverSpaceId] = useState<string>('space_monarchs');
+  const [aktivesPanelId, setAktivesPanelId] = useState<string>('space-general');
   const [sidebarOffen, setSidebarOffen] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   const aktivePersona = useMemo(
     () => SANDBOX_PERSONAS.find((p) => p.id === personaId) ?? SANDBOX_PERSONAS[0],
@@ -63,19 +75,19 @@ export default function App() {
     [runtime, aktivePersona, versionTick]
   );
 
-  const aktiverClub = useMemo(
-    () => runtime.clubs.find((c) => c.id === aktiverClubId) ?? runtime.clubs[0] ?? null,
-    [runtime, aktiverClubId, versionTick]
+  const aktiverSpace = useMemo(
+    () => runtime.getSpace(aktiverSpaceId) ?? runtime.spaces[0] ?? null,
+    [runtime, aktiverSpaceId, versionTick]
   );
 
-  const clubRolle = useMemo(
-    () => (aktiverClub ? runtime.getClubRolle(aktiverUser.uuid, aktiverClub.id) : null),
-    [runtime, aktiverUser, aktiverClub, versionTick]
+  const effectiveRole = useMemo(
+    () => (aktiverSpace ? runtime.getEffectiveRole(aktiverUser.uuid, aktiverSpace.id) : null),
+    [runtime, aktiverUser, aktiverSpace, versionTick]
   );
 
-  const effektiveTeamRolle = useMemo(
-    () => (aktiverClub ? runtime.getEffektiveTeamRolle(aktiverUser.uuid, aktiverClub.id) : null),
-    [runtime, aktiverUser, aktiverClub, versionTick]
+  const breadcrumbs = useMemo(
+    () => (aktiverSpace ? runtime.getBreadcrumbs(aktiverSpace.id) : []),
+    [runtime, aktiverSpace, versionTick]
   );
 
   const sichtbarePanels = useMemo<PluginSettingsPanelDef[]>(() => {
@@ -84,22 +96,16 @@ export default function App() {
       if (panel.target === 'system') {
         return aktiverUser.istSysadmin;
       }
-      if (panel.target === 'club') {
-        if (!aktiverClub || aktiverUser.istSysadmin) return false;
-        if (panel.requiredClubRoles?.length) {
-          return clubRolle !== null && panel.requiredClubRoles.includes(clubRolle);
+      if (panel.target === 'space') {
+        if (!aktiverSpace || aktiverUser.istSysadmin) return false;
+        if (panel.requiredRoles?.length) {
+          return effectiveRole !== null && panel.requiredRoles.includes(effectiveRole);
         }
-        if (panel.requiredTeamRoles?.length) {
-          return (
-            clubRolle === 'CLUB_ADMIN' ||
-            (effektiveTeamRolle !== null && panel.requiredTeamRoles.includes(effektiveTeamRolle))
-          );
-        }
-        return clubRolle !== null;
+        return effectiveRole !== null;
       }
       return false;
     });
-  }, [aktiverUser, aktiverClub, clubRolle, effektiveTeamRolle]);
+  }, [aktiverUser, aktiverSpace, effectiveRole]);
 
   const aktivesPanel = useMemo(
     () => sichtbarePanels.find((p) => p.id === aktivesPanelId) ?? sichtbarePanels[0] ?? null,
@@ -109,263 +115,267 @@ export default function App() {
   const handlePersonaWechsel = (neu: SandboxPersonaId) => {
     setPersonaId(neu);
     if (neu === 'sysadmin') {
-      setAktivesPanelId('system-users');
+      setAktivesPanelId('system-spaces');
     } else if (neu === 'team-admin') {
-      setAktiverClubId('club_monarchs');
-      setAktivesPanelId('club-team-members');
+      setAktiverSpaceId('space_gfl');
+      setAktivesPanelId('space-general');
     } else {
-      setAktiverClubId('club_monarchs');
-      setAktivesPanelId('club-teams');
+      setAktiverSpaceId('space_monarchs');
+      setAktivesPanelId('space-general');
     }
     setSidebarOffen(false);
   };
 
-  const apiFetch = useMemo(() => {
-    const scope = aktivesPanel?.target === 'system' ? 'system' : 'club';
-    return runtime.erstelleApiFetch({
-      userUuid: aktiverUser.uuid,
-      scope,
-      clubId: scope === 'club' ? aktiverClub?.id ?? null : null,
-      locale,
-    });
-  }, [runtime, aktiverUser.uuid, aktivesPanel?.target, aktiverClub?.id, locale, versionTick]);
-
   const handleContextRefresh = useCallback(async () => {
-    setVersionTick((v) => v + 1);
+    setVersionTick((t) => t + 1);
   }, []);
 
-  const handleReset = () => {
-    runtime.reset();
-    setAktiverClubId('club_monarchs');
-    setVersionTick((v) => v + 1);
-  };
+  const apiFetch = useMemo(() => {
+    const target = aktivesPanel?.target === 'system' ? 'system' : 'space';
+    return runtime.createApiFetch({
+      scope: target,
+      userUuid: aktiverUser.uuid,
+      spaceId: aktiverSpace?.id,
+      locale,
+    });
+  }, [runtime, aktivesPanel, aktiverUser.uuid, aktiverSpace?.id, locale, versionTick]);
 
-  const SettingsPanel = frontendPlugin.SettingsPanel;
-  const aktuellesTeam =
-    aktiverClub && !aktiverUser.istSysadmin
-      ? runtime.teams.find((t) => t.clubId === aktiverClub.id && t.status === 'ACTIVE') ?? null
-      : null;
+  const isReadOnly = Boolean(
+    aktiverSpace &&
+      (aktiverSpace.status === 'ARCHIVED' ||
+        aktiverSpace.status === 'LOCKED' ||
+        effectiveRole === 'GUEST')
+  );
 
-  const gruppenMap = useMemo(() => {
-    const map = new Map<string, PluginSettingsPanelDef[]>();
-    for (const p of sichtbarePanels) {
-      const liste = map.get(p.group) ?? [];
-      liste.push(p);
-      map.set(p.group, liste);
-    }
-    return Array.from(map.entries());
-  }, [sichtbarePanels]);
+  const SettingsPanelComponent = frontendPlugin.SettingsPanel;
 
   return (
-    <div className="min-h-screen bg-sl-canvas text-sl-primary flex">
-      {/* Mobile Overlay */}
-      {sidebarOffen && (
-        <div
-          onClick={() => setSidebarOffen(false)}
-          className="fixed inset-0 z-30 bg-black/60 lg:hidden"
-          aria-hidden="true"
-        />
-      )}
-
-      {/* Linke Kontext-Sidebar (Ebene 2, 260px) */}
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-sl-border bg-sl-topbar transition-transform duration-150 lg:static lg:translate-x-0 ${
-          sidebarOffen ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <div className="flex h-14 items-center justify-between border-b border-sl-border px-5">
-          <span className="font-display text-base font-bold tracking-tight text-sl-heading whitespace-nowrap shrink-0">
-            SidelineOS
-          </span>
+    <div className="min-h-screen bg-sl-canvas text-sl-primary flex flex-col">
+      {/* Zone 1: Top-Bar */}
+      <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-sl-border bg-sl-topbar px-4 lg:px-6">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
-            onClick={() => setSidebarOffen(false)}
-            aria-label={tText(locale, 'Menü schließen', 'Close menu')}
-            className="text-sl-muted hover:text-sl-primary lg:hidden"
+            onClick={() => setSidebarOffen((v) => !v)}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-sl-border text-sl-muted hover:text-sl-primary lg:hidden"
+            aria-label={tText(locale, 'Menü öffnen', 'Toggle menu')}
           >
-            <X className="h-4 w-4" />
+            {sidebarOffen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-        </div>
 
-        {/* Plugin-Panels aus plugin.json */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5" aria-label="Plugin-Navigation">
-          {gruppenMap.map(([gruppe, items]) => (
-            <div key={gruppe} className="space-y-1">
-              <div className="px-2.5 pb-1 text-xs font-medium text-sl-subtle">{gruppe}</div>
-              {items.map((item) => {
-                const Icon = holePanelIcon(item.id);
-                const aktiv = aktivesPanel?.id === item.id;
-                return (
+          <span className="font-display text-sm font-semibold tracking-tight text-sl-heading whitespace-nowrap shrink-0">
+            SidelineOS org-admin
+          </span>
+
+          {!aktiverUser.istSysadmin && breadcrumbs.length > 0 && (
+            <nav
+              aria-label="Breadcrumb"
+              className="hidden items-center gap-1 overflow-hidden text-xs text-sl-muted md:flex"
+            >
+              {breadcrumbs.map((b, i) => (
+                <span key={b.id} className="inline-flex items-center gap-1 truncate">
+                  {i > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-sl-subtle" />}
                   <button
-                    key={item.id}
                     type="button"
-                    onClick={() => {
-                      setAktivesPanelId(item.id);
-                      setSidebarOffen(false);
-                    }}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors whitespace-nowrap ${
-                      aktiv
-                        ? 'bg-sl-elevated text-sl-heading'
-                        : 'text-sl-muted hover:bg-sl-surface hover:text-sl-primary'
+                    onClick={() => setAktiverSpaceId(b.id)}
+                    className={`truncate hover:text-sl-heading ${
+                      i === breadcrumbs.length - 1 ? 'font-medium text-sl-primary' : ''
                     }`}
                   >
-                    <Icon
-                      className={`h-4 w-4 shrink-0 ${aktiv ? 'text-sl-accent' : 'text-sl-subtle'}`}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{item.label}</span>
+                    {b.name}
                   </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-
-        {/* Kontext-Steuerung (Persona, Verein, Sprache) */}
-        <div className="border-t border-sl-border p-3.5 space-y-3 bg-sl-surface/40">
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-sl-muted">
-              {tText(locale, 'Aktive Rolle testen', 'Test Active Role')}
-            </span>
-            <div className="grid grid-cols-3 gap-1 rounded-lg border border-sl-border bg-sl-canvas p-1">
-              {SANDBOX_PERSONAS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => handlePersonaWechsel(p.id)}
-                  className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap truncate ${
-                    personaId === p.id
-                      ? 'bg-sl-elevated text-sl-heading'
-                      : 'text-sl-muted hover:text-sl-primary'
-                  }`}
-                >
-                  {tText(locale, p.labelDe, p.labelEn)}
-                </button>
+                </span>
               ))}
-            </div>
-          </div>
-
-          {!aktiverUser.istSysadmin && runtime.clubs.length > 1 && personaId === 'club-admin' && (
-            <label className="block space-y-1">
-              <span className="text-xs text-sl-muted">
-                {tText(locale, 'Aktiver Verein', 'Active Club')}
-              </span>
-              <select
-                value={aktiverClub?.id ?? ''}
-                onChange={(e) => setAktiverClubId(e.target.value)}
-                className="w-full rounded-md border border-sl-border bg-sl-canvas px-2.5 py-1.5 text-xs text-sl-primary focus:border-sl-accent focus:outline-none"
-              >
-                {runtime.clubs
-                  .filter((c) => runtime.getClubRolle(aktiverUser.uuid, c.id) !== null)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
+            </nav>
           )}
-
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="text-xs text-sl-muted">{tText(locale, 'Sprache', 'Language')}</span>
-            <div className="inline-flex rounded-md border border-sl-border bg-sl-canvas p-0.5">
-              {(['de', 'en'] as const).map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => setLocale(lang)}
-                  className={`rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
-                    locale === lang
-                      ? 'bg-sl-elevated text-sl-heading'
-                      : 'text-sl-muted hover:text-sl-primary'
-                  }`}
-                >
-                  {lang.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
-      </aside>
 
-      {/* Hauptbereich */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Bar (Breadcrumbs + aktive Aktion) */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-6 border-b border-sl-border bg-sl-topbar px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setSidebarOffen(true)}
-              aria-label={tText(locale, 'Menü öffnen', 'Open menu')}
-              className="rounded-md p-1.5 text-sl-muted hover:bg-sl-elevated hover:text-sl-primary lg:hidden"
-            >
-              <Menu className="h-4 w-4" />
-            </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <select
+            aria-label={tText(locale, 'Rolle simulieren', 'Simulate persona')}
+            value={personaId}
+            onChange={(e) => handlePersonaWechsel(e.target.value as SandboxPersonaId)}
+            className="rounded-md border border-sl-border bg-sl-surface px-2.5 py-1.5 text-xs text-sl-primary focus:border-sl-accent focus:outline-none"
+          >
+            {SANDBOX_PERSONAS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {tText(locale, p.labelDe, p.labelEn)}
+              </option>
+            ))}
+          </select>
 
-            <div className="flex min-w-0 items-center gap-2 text-sm">
-              <span className="text-sl-muted truncate">
-                {aktivesPanel?.target === 'system'
-                  ? tText(locale, 'System-Administration', 'System Administration')
-                  : aktiverClub?.name ?? tText(locale, 'Vereins-Administration', 'Club Administration')}
-              </span>
-              {aktivesPanel && (
-                <>
-                  <span className="text-sl-subtle" aria-hidden="true">
-                    /
+          <button
+            type="button"
+            onClick={() => setLocale((l) => (l === 'de' ? 'en' : 'de'))}
+            className="rounded-md border border-sl-border bg-sl-surface px-2.5 py-1.5 font-mono text-xs text-sl-muted hover:text-sl-primary whitespace-nowrap"
+          >
+            {locale.toUpperCase()}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label={tText(locale, 'Theme umschalten', 'Toggle theme')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-sl-border bg-sl-surface text-sl-muted hover:text-sl-primary"
+          >
+            {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              runtime.reset();
+              setVersionTick((t) => t + 1);
+            }}
+            aria-label={tText(locale, 'Sandbox zurücksetzen', 'Reset sandbox')}
+            title={tText(locale, 'Beispieldaten zurücksetzen', 'Reset sample data')}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-sl-border bg-sl-surface text-sl-muted hover:text-sl-primary"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </header>
+
+      <div className="flex flex-1 min-h-0">
+        {/* Zone 2: Sidebar */}
+        <aside
+          className={`${
+            sidebarOffen ? 'block' : 'hidden'
+          } w-64 shrink-0 border-r border-sl-border bg-sl-surface p-4 lg:block`}
+        >
+          {!aktiverUser.istSysadmin && (
+            <div className="mb-5 space-y-2 border-b border-sl-border pb-4">
+              <div className="text-xs font-medium text-sl-muted">
+                {tText(locale, 'Space-Baum (Tiefe 0–3)', 'Space Tree (Depth 0–3)')}
+              </div>
+              <div className="space-y-0.5">
+                {runtime.spaces.map((s) => {
+                  const aktiv = s.id === aktiverSpace?.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setAktiverSpaceId(s.id);
+                        setSidebarOffen(false);
+                      }}
+                      style={{ paddingLeft: `${8 + s.depth * 14}px` }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-md py-1.5 pr-2 text-left text-xs transition-colors ${
+                        aktiv
+                          ? 'bg-sl-elevated font-medium text-sl-heading'
+                          : 'text-sl-muted hover:bg-sl-elevated/50 hover:text-sl-primary'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 truncate">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-xs"
+                          style={{ backgroundColor: s.accentColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{s.name}</span>
+                      </span>
+                      {s.status !== 'ACTIVE' && (
+                        <span className="shrink-0 font-mono text-[10px] text-sl-subtle">
+                          {spaceStatusLabel(s.status, locale).slice(0, 4)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {aktiverSpace && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    runtime.toggleDemoLock(aktiverSpace.id);
+                    setVersionTick((t) => t + 1);
+                  }}
+                  className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-sl-border px-2.5 py-1.5 text-[11px] text-sl-muted hover:text-sl-primary"
+                >
+                  <Lock className="h-3 w-3" aria-hidden="true" />
+                  <span>
+                    {aktiverSpace.status === 'LOCKED'
+                      ? tText(locale, 'Demo-Lock (423) lösen', 'Release Demo Lock (423)')
+                      : tText(locale, 'Demo-Lock (423) simulieren', 'Simulate Lock (423)')}
                   </span>
-                  <span className="font-medium text-sl-heading truncate">{aktivesPanel.label}</span>
-                </>
+                </button>
               )}
             </div>
-          </div>
+          )}
 
-          <div className="flex items-center gap-4 shrink-0">
-            <span className="hidden md:inline text-xs text-sl-muted whitespace-nowrap">
-              {aktiverUser.vollerName}
-              <span className="mx-1.5 text-sl-subtle" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-mono text-sl-primary">
-                {aktiverUser.istSysadmin
-                  ? 'SYSADMIN'
-                  : clubRolle === 'CLUB_ADMIN'
-                    ? 'CLUB_ADMIN'
-                    : effektiveTeamRolle ?? 'MEMBER'}
-              </span>
-            </span>
+          <nav aria-label={tText(locale, 'Einstellungen', 'Settings')} className="space-y-1">
+            <div className="px-2 pb-1 text-xs font-medium text-sl-muted">
+              {aktiverUser.istSysadmin
+                ? tText(locale, 'System-Administration', 'System Administration')
+                : tText(locale, 'Space-Einstellungen', 'Space Settings')}
+            </div>
 
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sl-border bg-sl-surface px-3 py-1.5 text-xs font-medium text-sl-primary hover:border-sl-border-strong hover:bg-sl-elevated transition-colors whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-3.5 w-3.5 text-sl-muted" aria-hidden="true" />
-              <span>{tText(locale, 'Zurücksetzen', 'Reset')}</span>
-            </button>
-          </div>
-        </header>
+            {sichtbarePanels.length === 0 ? (
+              <p className="px-2 py-2 text-xs text-sl-subtle">
+                {tText(
+                  locale,
+                  'Deine aktuelle Rolle hat keine Space-Admin-Rechte für diesen Space.',
+                  'Your current role has no Space Admin permissions for this space.'
+                )}
+              </p>
+            ) : (
+              sichtbarePanels.map((panel) => {
+                const Icon = holePanelIcon(panel.id);
+                const aktiv = aktivesPanel?.id === panel.id;
+                return (
+                  <button
+                    key={panel.id}
+                    type="button"
+                    onClick={() => {
+                      setAktivesPanelId(panel.id);
+                      setSidebarOffen(false);
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                      aktiv
+                        ? 'bg-sl-elevated text-sl-heading'
+                        : 'text-sl-muted hover:bg-sl-elevated/50 hover:text-sl-primary'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{panel.label}</span>
+                  </button>
+                );
+              })
+            )}
+          </nav>
+        </aside>
 
-        {/* Aktives org-admin SettingsPanel */}
-        <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
+        {/* Zone 3: Hauptarbeitsbereich */}
+        <main className="flex-1 overflow-y-auto px-4 py-6 lg:px-10 lg:py-8">
           <div className="mx-auto max-w-5xl">
-            {SettingsPanel && aktivesPanel ? (
-              <SettingsPanel
-                key={`${aktivesPanel.id}:${aktiverUser.uuid}:${aktiverClub?.id ?? 'sys'}:${versionTick}`}
+            {aktivesPanel && SettingsPanelComponent ? (
+              <SettingsPanelComponent
                 panelId={aktivesPanel.id}
                 target={aktivesPanel.target}
-                club={aktivesPanel.target === 'club' ? aktiverClub : null}
-                team={aktivesPanel.target === 'club' ? aktuellesTeam : null}
+                space={aktivesPanel.target === 'space' ? aktiverSpace : null}
+                spaceBreadcrumbs={aktivesPanel.target === 'space' ? breadcrumbs : []}
+                effectiveRole={aktivesPanel.target === 'space' ? effectiveRole : null}
+                isReadOnly={aktivesPanel.target === 'space' ? isReadOnly : false}
+                lockInfo={
+                  aktiverSpace?.status === 'LOCKED'
+                    ? {
+                        ownerNode: aktiverSpace.lockOwnerNode ?? 'camp-box-01.monarchs.local',
+                        expiresAt: aktiverSpace.lockExpiresAt ?? null,
+                      }
+                    : null
+                }
                 user={aktiverUser}
                 locale={locale}
                 apiFetch={apiFetch}
                 onContextRefresh={handleContextRefresh}
               />
             ) : (
-              <div className="rounded-lg border border-sl-border bg-sl-surface p-6 text-sm text-sl-muted">
+              <div className="rounded-lg border border-sl-border bg-sl-surface p-8 text-center text-sm text-sl-muted">
                 {tText(
                   locale,
-                  'Für diese Rolle sind keine Panels im aktuellen Bereich freigegeben.',
-                  'No panels are available for this role in the current scope.'
+                  'Für diese Rolle sind in diesem Space keine Admin-Panels freigeschaltet. Wähle einen anderen Space oder eine Admin-Rolle.',
+                  'No admin panels are available for this role in the selected space. Choose another space or an admin persona.'
                 )}
               </div>
             )}

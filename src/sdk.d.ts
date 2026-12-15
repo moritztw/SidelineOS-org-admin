@@ -4,18 +4,38 @@ declare module '@sidelineos/plugin-sdk' {
   export type UnterstuetzteSprache = 'de' | 'en';
   export type PluginId = string;
 
-  /** Rollen auf Vereinsebene (#23). Ein CLUB_ADMIN ist unveränderlich TEAM_ADMIN in allen Teams seines Vereins. */
-  export type ClubRolle = 'CLUB_ADMIN' | 'CLUB_MEMBER';
+  export const SIDELINE_SDK_VERSION: '3.0';
+  export type PluginSdkVersion = typeof SIDELINE_SDK_VERSION;
 
-  /** Rollen auf Teamebene (sportartneutral). */
-  export type TeamRolle = 'TEAM_ADMIN' | 'STAFF' | 'MEMBER';
+  export type SpaceKind =
+    | 'club'
+    | 'department'
+    | 'team'
+    | 'unit'
+    | 'event'
+    | 'group'
+    | 'project';
+
+  export type SpaceRolle = 'SPACE_ADMIN' | 'STAFF' | 'MEMBER' | 'GUEST';
+  export type SpaceStatus = 'ACTIVE' | 'ARCHIVED' | 'LOCKED';
+  export type SpaceVisibility = 'private' | 'org' | 'public';
+  export type SpaceJoinPolicy = 'invite_only' | 'approval' | 'open';
+  export type SpaceMemberListVisibility = 'members' | 'admins_only';
+  export type SpaceStorageMode = 'own' | 'inherit_parent';
+  export type SpaceTiefe = 0 | 1 | 2 | 3;
 
   export type MitgliedschaftStatus = 'ACTIVE' | 'PENDING' | 'SUSPENDED';
 
-  /** Team-Lebenszyklus (#25): Archivierte Teams bleiben im Lesemodus erhalten. */
-  export type TeamStatus = 'ACTIVE' | 'ARCHIVED';
+  export type PrincipalRef =
+    | `user:${string}`
+    | `space:${string}`
+    | `space-role:${string}:${SpaceRolle}`;
 
-  export type ScopeTyp = 'user' | 'club' | 'team';
+  export type GrantPermission = 'read' | 'comment' | 'write';
+
+  export type ScopeTyp = 'user' | 'space';
+  export type PluginScopeEbene = 'user' | 'space' | 'global';
+  export type SettingsPanelZiel = 'account' | 'space' | 'system';
 
   export type BenutzerAccountStatus = 'ACTIVE' | 'SUSPENDED' | 'DELETED';
   export type ProfilSichtbarkeit = 'private' | 'authenticated' | 'public';
@@ -23,8 +43,23 @@ declare module '@sidelineos/plugin-sdk' {
 
   export type NotificationPrioritaet = 'info' | 'warning' | 'urgent';
 
-  export const SIDELINE_SDK_VERSION: '2.0';
-  export type PluginSdkVersion = typeof SIDELINE_SDK_VERSION;
+  export type PluginCatalogCategory =
+    | 'core'
+    | 'dev'
+    | 'tactics'
+    | 'creation'
+    | 'organisation'
+    | 'community'
+    | 'data';
+
+  export type PluginNavigationSection =
+    | 'overview'
+    | 'organisation'
+    | 'tactics'
+    | 'creation'
+    | 'members'
+    | 'community'
+    | 'tools';
 
   export type PluginIconName =
     | 'film'
@@ -37,27 +72,43 @@ declare module '@sidelineos/plugin-sdk' {
     | 'mail'
     | 'store'
     | 'git-branch'
-    | 'shield';
+    | 'shield'
+    | 'calendar'
+    | 'bar-chart-3'
+    | 'activity'
+    | 'share-2'
+    | 'clock'
+    | 'file-text'
+    | 'globe';
 
   export type StandardPluginPermission =
     | 'db:plugin-schema'
-    | 'storage:team-rw'
-    | 'storage:club-rw'
+    | 'storage:user-rw'
+    | 'storage:space-rw'
     | 'notifications:send'
     | 'notifications:channel'
     | 'share:public-links'
+    | 'grants:manage'
+    | 'metrics:emit'
     | 'theme:presets'
+    | 'ui:home-widget'
+    | 'ui:profile-tab'
+    | 'ui:entity-slot'
     | 'ui:account-panel'
-    | 'ui:club-panel'
+    | 'ui:space-panel'
     | 'ui:system-panel';
 
   export type PrivilegiertePluginPermission =
     | 'storage:provider'
+    | 'storage:driver'
     | 'core:org-manage'
     | 'core:users-manage'
     | 'core:plugins-manage'
     | 'core:storage-quota-manage'
     | 'core:storage-nodes-manage'
+    | 'core:analytics-read'
+    | 'core:space-lock'
+    | 'public:routes'
     | 'dev:git-install';
 
   export type PluginPermission = StandardPluginPermission | PrivilegiertePluginPermission;
@@ -68,7 +119,7 @@ declare module '@sidelineos/plugin-sdk' {
     permission: PluginPermission
   ): permission is PrivilegiertePluginPermission;
 
-  export interface ClubSpeicherStatus {
+  export interface SpeicherStatus {
     nodeId: string;
     quotaBytes: number | null;
     usedBytes: number;
@@ -78,8 +129,6 @@ declare module '@sidelineos/plugin-sdk' {
     hardLimitErreicht: boolean;
   }
 
-  export type BenutzerSpeicherStatus = ClubSpeicherStatus;
-
   export interface BenutzerKonto {
     uuid: string;
     benutzername: string;
@@ -88,59 +137,91 @@ declare module '@sidelineos/plugin-sdk' {
     istSysadmin: boolean;
     accountStatus?: BenutzerAccountStatus;
     profileVisibility?: ProfilSichtbarkeit;
-    speicher?: ClubSpeicherStatus;
+    speicher?: SpeicherStatus;
     preferredLocale: UnterstuetzteSprache;
     preferredTheme?: string;
+    actorUri?: string | null;
+    homeInstance?: string | null;
     metadata: Record<string, unknown>;
     erstelltAm: string;
   }
 
-  export interface ClubKontext {
+  export interface SpaceKontext {
     id: string;
+    parentSpaceId: string | null;
+    rootSpaceId: string;
+    depth: SpaceTiefe;
     slug: string;
     name: string;
-    speicher: ClubSpeicherStatus;
+    kind: SpaceKind;
+    description: string;
+    accentColor: string;
+    visibility: SpaceVisibility;
+    joinPolicy: SpaceJoinPolicy;
+    memberListVisibility: SpaceMemberListVisibility;
+    status: SpaceStatus;
+    lockOwnerNode?: string | null;
+    lockExpiresAt?: string | null;
+    inheritParentAdmins: boolean;
+    storageMode: SpaceStorageMode;
+    storageNodeId: string;
+    storageQuotaBytes: number | null;
+    storageUsedBytes: number;
+    storageSoftLimitPercent: number;
+    actorUri?: string | null;
+    homeInstance?: string | null;
     metadata: Record<string, unknown>;
-    erstelltAm: string;
+    createdAt: string;
   }
 
-  export interface TeamKontext {
+  export interface SpaceBreadcrumbEintrag {
     id: string;
-    clubId: string;
+    name: string;
+    slug: string;
+    kind: SpaceKind;
+    depth: SpaceTiefe;
+  }
+
+  export interface SpaceLockInfo {
+    ownerNode: string;
+    expiresAt: string | null;
+  }
+
+  export interface MemberSpaceSummary {
+    spaceId: string;
+    parentSpaceId: string | null;
+    rootSpaceId: string;
+    depth: SpaceTiefe;
     slug: string;
     name: string;
-    status: TeamStatus;
-    akzentFarbe: string;
-    metadata: Record<string, unknown>;
-    erstelltAm: string;
+    kind: SpaceKind;
+    accentColor: string;
+    status: SpaceStatus;
+    effectiveRole: SpaceRolle;
+    tags: string[];
   }
 
-  export interface ClubMitgliedschaft {
-    id: string;
-    userUuid: string;
-    clubId: string;
-    rolle: ClubRolle;
-    status: MitgliedschaftStatus;
-    beigetretenAm: string;
+  export interface ActiveScope {
+    type: ScopeTyp;
+    spaceId?: string;
   }
 
-  export interface TeamMitgliedschaft {
+  export interface SpaceMitgliedschaft {
     id: string;
     userUuid: string;
-    teamId: string;
-    rolle: TeamRolle;
-    groups: string[];
+    spaceId: string;
+    role: SpaceRolle;
+    tags: string[];
     status: MitgliedschaftStatus;
-    beigetretenAm: string;
+    joinedAt: string;
   }
 
   export interface EinladungEintrag {
     id: string;
-    clubId: string;
-    teamId: string | null;
-    clubRolle: ClubRolle;
-    teamRolle: TeamRolle;
-    groups: string[];
+    spaceId: string;
+    role: SpaceRolle;
+    tags: string[];
+    alsoJoinRoot: boolean;
     zielEmail?: string;
     bestaetigungErforderlich: boolean;
     gueltigBis: string;
@@ -148,46 +229,13 @@ declare module '@sidelineos/plugin-sdk' {
     erstelltAm: string;
   }
 
-  export type SidelineCssToken =
-    | '--sl-color-scheme'
-    | '--sl-bg-canvas'
-    | '--sl-bg-topbar'
-    | '--sl-bg-surface'
-    | '--sl-bg-elevated'
-    | '--sl-border'
-    | '--sl-border-strong'
-    | '--sl-text-heading'
-    | '--sl-text-primary'
-    | '--sl-text-muted'
-    | '--sl-text-subtle'
-    | '--sl-accent'
-    | '--sl-accent-hover'
-    | '--sl-accent-contrast'
-    | '--sl-danger'
-    | '--sl-danger-text'
-    | '--sl-success'
-    | '--sl-success-text'
-    | '--sl-warning-text';
-
-  export interface PluginThemePreset {
-    id: string;
-    name: string;
-    beschreibung?: string;
-    colorScheme: 'dark' | 'light';
-    tokens: Partial<Record<SidelineCssToken, string>>;
-    overrideTeamAccent?: boolean;
-  }
-
   export type PluginSurfaceTyp = 'app' | 'headless' | 'system';
-  export type PluginScopeEbene = 'user' | 'club' | 'team' | 'global';
-  export type SettingsPanelZiel = 'account' | 'club' | 'system';
 
   export interface PluginSidebarItem {
     id: string;
     label: string;
     routeSegment: string;
-    requiredClubRoles?: ClubRolle[];
-    requiredTeamRoles?: TeamRolle[];
+    requiredRoles?: SpaceRolle[];
     badgeKey?: string;
   }
 
@@ -203,15 +251,17 @@ declare module '@sidelineos/plugin-sdk' {
     group: string;
     label: string;
     routeSegment: string;
-    requiredClubRoles?: ClubRolle[];
-    requiredTeamRoles?: TeamRolle[];
+    requiredRoles?: SpaceRolle[];
   }
 
   export interface PluginNavigationManifest {
     surface: PluginSurfaceTyp;
     scopes: PluginScopeEbene[];
+    section?: PluginNavigationSection;
+    order?: number;
     sidebarGroups?: PluginSidebarGroup[];
     settingsPanels?: PluginSettingsPanelDef[];
+    defaultSidebarCollapsed?: boolean;
   }
 
   export interface PluginManifest {
@@ -221,95 +271,13 @@ declare module '@sidelineos/plugin-sdk' {
     version: string;
     sdkVersion: PluginSdkVersion;
     minCoreVersion: string;
+    catalogCategory: PluginCatalogCategory;
     icon: PluginIconName;
     permissions: PluginPermission[];
     navigation: PluginNavigationManifest;
     storagePrefix?: string;
     repositoryUrl?: string;
     author?: string;
-    themes?: PluginThemePreset[];
-  }
-
-  export interface StorageMultipartPartRef {
-    partNumber: number;
-    etag: string;
-  }
-
-  export interface StoragePresignUploadParams {
-    objectPath: string;
-    contentType?: string;
-    fileSizeBytes?: number;
-    expiresInSeconds?: number;
-  }
-
-  export interface StoragePresignDownloadParams {
-    objectPath: string;
-    expiresInSeconds?: number;
-  }
-
-  export interface PluginStorageScope {
-    readonly prefix: string;
-    getSignedUploadUrl(
-      params: StoragePresignUploadParams
-    ): Promise<{ url: string; key: string; expiresIn: number }>;
-    getSignedDownloadUrl(
-      params: StoragePresignDownloadParams
-    ): Promise<{ url: string; key: string; expiresIn: number }>;
-    initiateMultipartUpload(params: {
-      objectPath: string;
-      contentType?: string;
-      fileSizeBytes?: number;
-    }): Promise<{ uploadId: string; key: string; maxFileSizeBytes: number }>;
-    getSignedMultipartPartUrl(params: {
-      objectPath: string;
-      uploadId: string;
-      partNumber: number;
-      expiresInSeconds?: number;
-    }): Promise<{ url: string; key: string; partNumber: number; expiresIn: number }>;
-    completeMultipartUpload(params: {
-      objectPath: string;
-      uploadId: string;
-      parts: StorageMultipartPartRef[];
-    }): Promise<{ key: string; etag?: string; location?: string }>;
-    abortMultipartUpload(params: { objectPath: string; uploadId: string }): Promise<void>;
-    deleteObject(objectPath: string, estimatedBytes?: number): Promise<void>;
-  }
-
-  export interface StorageProviderAdapter {
-    readonly providerId: string;
-    readonly label: string;
-    presignUpload(params: {
-      nodeId: string;
-      key: string;
-      contentType?: string;
-      expiresInSeconds: number;
-    }): Promise<{ url: string; key: string; expiresIn: number }>;
-    presignDownload(params: {
-      nodeId: string;
-      key: string;
-      expiresInSeconds: number;
-    }): Promise<{ url: string; key: string; expiresIn: number }>;
-    initiateMultipartUpload(params: {
-      nodeId: string;
-      key: string;
-      contentType?: string;
-    }): Promise<{ uploadId: string; key: string }>;
-    presignMultipartPart(params: {
-      nodeId: string;
-      key: string;
-      uploadId: string;
-      partNumber: number;
-      expiresInSeconds: number;
-    }): Promise<{ url: string; key: string; partNumber: number; expiresIn: number }>;
-    completeMultipartUpload(params: {
-      nodeId: string;
-      key: string;
-      uploadId: string;
-      parts: StorageMultipartPartRef[];
-    }): Promise<{ key: string; etag?: string; location?: string }>;
-    abortMultipartUpload(params: { nodeId: string; key: string; uploadId: string }): Promise<void>;
-    deleteObject(params: { nodeId: string; key: string }): Promise<void>;
-    healthCheck?(nodeId?: string): Promise<{ ok: boolean; nachricht: string }>;
   }
 
   export interface NotificationEmpfaengerInfo {
@@ -338,8 +306,7 @@ declare module '@sidelineos/plugin-sdk' {
     linkPath?: string;
     priority: NotificationPrioritaet;
     sourcePluginId: string;
-    clubId?: string;
-    teamId?: string;
+    spaceId?: string;
     recipients: NotificationEmpfaengerInfo[];
     metadata: Record<string, unknown>;
     createdAt: string;
@@ -357,13 +324,6 @@ declare module '@sidelineos/plugin-sdk' {
     notificationIds: string[];
     recipientCount: number;
     channelResults: NotificationChannelErgebnis[];
-  }
-
-  export interface PluginNotificationChannelDef {
-    id: string;
-    label: string;
-    description?: string;
-    explicitOnly?: boolean;
   }
 
   export interface PluginNotificationChannelInfo {
@@ -386,65 +346,71 @@ declare module '@sidelineos/plugin-sdk' {
   }
 
   export interface PluginCoreOrgScope {
-    listClubs(): Promise<ClubKontext[]>;
-    createClub(input: {
+    listSpaces(optionen?: {
+      parentSpaceId?: string | null;
+      rootSpaceId?: string;
+      includeArchived?: boolean;
+      includeLocked?: boolean;
+    }): Promise<SpaceKontext[]>;
+    getSpaceTree(
+      rootOrSpaceId: string,
+      optionen?: { includeArchived?: boolean }
+    ): Promise<SpaceKontext[]>;
+    findSpace?(spaceId: string): Promise<SpaceKontext | null>;
+    createSpace(input: {
+      parentSpaceId?: string | null;
       slug: string;
       name: string;
+      kind?: SpaceKind;
+      description?: string;
+      accentColor?: string;
+      visibility?: SpaceVisibility;
+      joinPolicy?: SpaceJoinPolicy;
+      memberListVisibility?: SpaceMemberListVisibility;
+      inheritParentAdmins?: boolean;
+      storageMode?: SpaceStorageMode;
       metadata?: Record<string, unknown>;
-    }): Promise<ClubKontext>;
-    updateClub(
-      clubId: string,
-      patch: { name?: string; metadata?: Record<string, unknown> }
-    ): Promise<ClubKontext | null>;
-    listTeams(clubId: string, optionen?: { includeArchived?: boolean }): Promise<TeamKontext[]>;
-    createTeam(input: {
-      clubId: string;
-      slug: string;
-      name: string;
-      akzentFarbe?: string;
-      metadata?: Record<string, unknown>;
-    }): Promise<TeamKontext>;
-    updateTeam(
-      teamId: string,
-      patch: { name?: string; akzentFarbe?: string; metadata?: Record<string, unknown> }
-    ): Promise<TeamKontext | null>;
-    setTeamStatus(teamId: string, status: TeamStatus): Promise<TeamKontext | null>;
-    listClubMembers(clubId: string): Promise<Array<ClubMitgliedschaft & { user: BenutzerKonto }>>;
-    upsertClubMembership(input: {
+    }): Promise<SpaceKontext>;
+    updateSpace(
+      spaceId: string,
+      patch: {
+        name?: string;
+        kind?: SpaceKind;
+        description?: string;
+        accentColor?: string;
+        visibility?: SpaceVisibility;
+        joinPolicy?: SpaceJoinPolicy;
+        memberListVisibility?: SpaceMemberListVisibility;
+        inheritParentAdmins?: boolean;
+        metadata?: Record<string, unknown>;
+      }
+    ): Promise<SpaceKontext | null>;
+    moveSpace(spaceId: string, newParentSpaceId: string | null): Promise<SpaceKontext | null>;
+    setSpaceStatus(spaceId: string, status: 'ACTIVE' | 'ARCHIVED'): Promise<SpaceKontext | null>;
+    listSpaceMembers(
+      spaceId: string
+    ): Promise<Array<SpaceMitgliedschaft & { user: BenutzerKonto }>>;
+    upsertSpaceMembership(input: {
       userUuid: string;
-      clubId: string;
-      rolle: ClubRolle;
+      spaceId: string;
+      role: SpaceRolle;
+      tags?: string[];
       status?: MitgliedschaftStatus;
-    }): Promise<ClubMitgliedschaft>;
-    /** Optionale Core-Erweiterung (#2): Entfernt Vereinsmitgliedschaft inkl. Team-Zuordnungen ohne Löschen des autarken User-Kontos. */
-    removeClubMembership?(clubId: string, userUuid: string): Promise<boolean>;
-    listTeamMembers(teamId: string): Promise<Array<TeamMitgliedschaft & { user: BenutzerKonto }>>;
-    upsertTeamMembership(input: {
-      userUuid: string;
-      teamId: string;
-      rolle: TeamRolle;
-      groups?: string[];
-      status?: MitgliedschaftStatus;
-    }): Promise<TeamMitgliedschaft>;
-    /** Optionale Core-Erweiterung (#2): Entfernt Teammitgliedschaft ohne Vereinsmitgliedschaft oder User-Konto anzutasten. */
-    removeTeamMembership?(teamId: string, userUuid: string): Promise<boolean>;
+    }): Promise<SpaceMitgliedschaft>;
+    removeSpaceMembership(spaceId: string, userUuid: string): Promise<boolean>;
     createInvitation(input: {
-      clubId: string;
-      teamId?: string | null;
-      clubRolle?: ClubRolle;
-      teamRolle?: TeamRolle;
-      groups?: string[];
+      spaceId: string;
+      role?: SpaceRolle;
+      tags?: string[];
+      alsoJoinRoot?: boolean;
       zielEmail?: string;
       bestaetigungErforderlich?: boolean;
       gueltigBis: string;
     }): Promise<{ einladung: EinladungEintrag; token: string; pfad: string }>;
-    listInvitations(clubId: string): Promise<EinladungEintrag[]>;
+    listInvitations(spaceId: string): Promise<EinladungEintrag[]>;
     revokeInvitation(invitationId: string): Promise<boolean>;
-    /** Liefert ausschließlich global aktivierte Fachmodule (`surface === 'app'`) für Vereinsadmins (#28). */
     listAvailableModules(): Promise<VerfuegbaresFachModulInfo[]>;
-    /** Liest freigeschaltete Module für den eigenen Verein oder eigene Teams (#28). */
     listScopeModules(scopeTyp: ScopeTyp, scopeId: string): Promise<PluginId[]>;
-    /** Schaltet ein global aktives Fachmodul für den eigenen Verein oder ein eigenes Team frei/aus (#28). */
     setScopeModuleEnabled(
       scopeTyp: ScopeTyp,
       scopeId: string,
@@ -474,101 +440,53 @@ declare module '@sidelineos/plugin-sdk' {
         metadata?: Record<string, unknown>;
       }
     ): Promise<BenutzerKonto | null>;
-    /** Erzeugt ein einmaliges Passwort-Reset-Token (Standard: 24h, 1–168h konfigurierbar). */
     createPasswordResetToken(
       userUuid: string,
       expiresInHours?: number
     ): Promise<{ token: string; gueltigBis: string }>;
-    /** DSGVO-konforme Löschung (Core schützt aktives Eigenkonto und letzten aktiven Sysadmin). */
     deleteUser(userUuid: string): Promise<boolean>;
-    /** Liest den globalen Registrierungs-Modus (`open` | `invite_only` | `closed`). */
     getRegistrationMode(): Promise<RegistrierungsModus>;
-    /** Setzt den globalen Registrierungs-Modus (`open` | `invite_only` | `closed`). */
     setRegistrationMode(mode: RegistrierungsModus): Promise<RegistrierungsModus>;
   }
 
-  export interface PluginUpgradeErgebnis {
-    pluginId: PluginId;
-    version: string;
-    previousVersion: string | null;
-    approvedCapabilities: PrivilegiertePluginPermission[];
-    pendingCapabilities: PrivilegiertePluginPermission[];
-    reloadRequired: boolean;
+  export interface AnalyticsRollupPunkt {
+    bucketDate: string;
+    scopeKey: string;
+    pluginId: string;
+    metricKey: string;
+    eventCount: number;
+    uniqueActors: number | null;
+    suppressed: boolean;
   }
 
-  export interface PluginRollbackErgebnis {
-    pluginId: PluginId;
-    version: string;
-    rolledBackFromVersion: string;
-    reloadRequired: boolean;
-    dbHinweis: string;
-  }
-
-  export interface PluginCorePluginsScope {
-    listInstalled(): Promise<
-      Array<{
-        pluginId: PluginId;
-        version: string;
-        previousVersion?: string | null;
-        enabledGlobally: boolean;
-        approvedCapabilities: PrivilegiertePluginPermission[];
-        pendingCapabilities?: PrivilegiertePluginPermission[];
-        manifest: PluginManifest;
-        lastError?: string | null;
-      }>
-    >;
-    setEnabledGlobally(pluginId: PluginId, enabled: boolean): Promise<boolean>;
-    setScopeModuleEnabled(
-      scopeTyp: ScopeTyp,
-      scopeId: string,
-      pluginId: PluginId,
-      enabled: boolean
-    ): Promise<void>;
-    listScopeModules(scopeTyp: ScopeTyp, scopeId: string): Promise<PluginId[]>;
-    installArchiveBuffer(
-      archiveBuffer: Uint8Array,
-      sourceLabel?: string
-    ): Promise<{ pluginId: PluginId; version: string }>;
-    installArchiveUrl(archiveUrl: string): Promise<{ pluginId: PluginId; version: string }>;
-    upgradePlugin(
-      pluginId: PluginId,
-      source: { archiveUrl?: string; archiveBuffer?: Uint8Array; sourceLabel?: string }
-    ): Promise<PluginUpgradeErgebnis>;
-    rollbackPlugin(pluginId: PluginId): Promise<PluginRollbackErgebnis>;
-    uninstall(pluginId: PluginId): Promise<boolean>;
-  }
-
-  export interface PluginCoreStorageQuotaScope {
-    getClubStorage(clubId: string): Promise<ClubSpeicherStatus | null>;
-    setClubQuota(
-      clubId: string,
-      params: { quotaBytes: number | null; softLimitPercent?: number }
-    ): Promise<ClubSpeicherStatus | null>;
-    reconcileClubUsage(clubId: string, exactUsedBytes: number): Promise<ClubSpeicherStatus | null>;
-  }
-
-  export interface PluginCoreStorageNodesScope {
-    getClubNode(clubId: string): Promise<string | null>;
-    assignClubNode(clubId: string, nodeId: string): Promise<ClubSpeicherStatus | null>;
+  export interface PluginCoreAnalyticsScope {
+    queryRollups(params: {
+      scopeKey?: string;
+      pluginId?: string;
+      fromDate: string;
+      toDate: string;
+    }): Promise<AnalyticsRollupPunkt[]>;
+    getAnalyticsEnabled?(): Promise<boolean>;
+    setAnalyticsEnabled?(enabled: boolean): Promise<boolean>;
   }
 
   export interface PluginCoreAdminScope {
     org?: PluginCoreOrgScope;
     users?: PluginCoreUsersScope;
-    plugins?: PluginCorePluginsScope;
-    storageQuota?: PluginCoreStorageQuotaScope;
-    storageNodes?: PluginCoreStorageNodesScope;
+    analytics?: PluginCoreAnalyticsScope;
   }
 
   export interface PluginLaufzeitKontext {
     pluginId: PluginId;
-    club: ClubKontext | null;
-    team: TeamKontext | null;
-    isReadOnly: boolean;
-    clubRolle: ClubRolle | null;
-    effektiveTeamRolle: TeamRolle | null;
+    activeScope: ActiveScope;
+    space: SpaceKontext | null;
+    spaceBreadcrumbs: SpaceBreadcrumbEintrag[];
+    effectiveRole: SpaceRolle | null;
     user: BenutzerKonto;
-    userGroups: string[];
+    userTags: string[];
+    memberSpaces: readonly MemberSpaceSummary[];
+    isReadOnly: boolean;
+    lockInfo?: SpaceLockInfo | null;
     activeView: string;
     navigateToView: (routeSegment: string) => void;
     locale: UnterstuetzteSprache;
@@ -583,8 +501,11 @@ declare module '@sidelineos/plugin-sdk' {
   export interface PluginSettingsPanelProps {
     panelId: string;
     target: SettingsPanelZiel;
-    club: ClubKontext | null;
-    team: TeamKontext | null;
+    space: SpaceKontext | null;
+    spaceBreadcrumbs?: SpaceBreadcrumbEintrag[];
+    effectiveRole?: SpaceRolle | null;
+    isReadOnly?: boolean;
+    lockInfo?: SpaceLockInfo | null;
     user: BenutzerKonto;
     locale: UnterstuetzteSprache;
     apiFetch: (subPfad: string, init?: RequestInit) => Promise<Response>;
@@ -614,7 +535,7 @@ declare module '@sidelineos/plugin-sdk' {
   export interface PluginBackendAnfrage {
     method: string;
     path: string;
-    scope: 'user' | 'team' | 'club' | 'system';
+    scope: 'user' | 'space' | 'system';
     params: Record<string, string>;
     query: Record<string, unknown>;
     body: unknown;
@@ -629,48 +550,28 @@ declare module '@sidelineos/plugin-sdk' {
     pluginId: PluginId;
     manifest: PluginManifest;
     db: PluginDbScope;
-    storage?: PluginStorageScope;
     notifications?: PluginNotificationScope;
     coreAdmin?: PluginCoreAdminScope;
     user: BenutzerKonto;
     locale: UnterstuetzteSprache;
-    club: ClubKontext | null;
-    team: TeamKontext | null;
+    activeScope: ActiveScope;
+    space: SpaceKontext | null;
+    spaceBreadcrumbs: SpaceBreadcrumbEintrag[];
+    effectiveRole: SpaceRolle | null;
+    userTags: string[];
+    memberSpaces: readonly MemberSpaceSummary[];
     isReadOnly: boolean;
-    clubRolle: ClubRolle | null;
-    effektiveTeamRolle: TeamRolle | null;
-    userGroups: string[];
+    lockInfo?: SpaceLockInfo | null;
     hasPermission(permission: PluginPermission): boolean;
     hasApprovedCapability(capability: PrivilegiertePluginPermission): boolean;
-  }
-
-  export interface PluginPublicKontext {
-    pluginId: PluginId;
-    manifest: PluginManifest;
-    getSignedDownloadUrlForTeam?: (params: {
-      teamId: string;
-      objectPath: string;
-      expiresInSeconds?: number;
-    }) => Promise<{ url: string; key: string; expiresIn: number }>;
   }
 
   export interface SidelineBackendPlugin {
     manifest: PluginManifest;
     migrations?: PluginSqlMigration[];
-    storageProvider?: StorageProviderAdapter;
-    notificationChannels?: PluginNotificationChannelDef[];
-    deliverNotification?: (
-      event: NotificationDispatchEvent,
-      ctx: { pluginId: PluginId; manifest: PluginManifest; channelId: string; db: PluginDbScope }
-    ) => Promise<{ delivered: number; error?: string }>;
     handleRequest?: (
       req: PluginBackendAnfrage,
       ctx: PluginBackendKontext
-    ) => Promise<PluginBackendAntwort>;
-    handlePublicRequest?: (
-      req: Omit<PluginBackendAnfrage, 'params' | 'scope'>,
-      db: PluginDbScope,
-      publicCtx: PluginPublicKontext
     ) => Promise<PluginBackendAntwort>;
   }
 
